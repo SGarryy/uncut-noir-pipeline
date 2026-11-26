@@ -1,0 +1,18 @@
+# Secrets
+.env
+
+# Python
+__pycache__/
+*.py[cod]
+venv/
+.venv/
+
+# Pipeline Cache & Rendered Videos
+cache/
+final_*.mp4
+*.wav
+*.mp3
+
+# Node / Remotion
+remotion_studio/node_modules/
+remotion_studio/public/assets/
