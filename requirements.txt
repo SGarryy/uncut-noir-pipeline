@@ -1,0 +1,9 @@
+pydantic
+google-genai
+groq
+edge-tts
+requests
+rembg
+onnxruntime
+pillow
+python-dotenv
