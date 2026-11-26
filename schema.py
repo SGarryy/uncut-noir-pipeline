@@ -1,14 +1,13 @@
-"""Strict Pydantic schema and validation rules for the V3 Broadcast 3D pipeline."""
+"""Strict Pydantic schema and validation rules for the V4 After Hour Theories x Cold Ledger pipeline."""
 
 from typing import List, Literal, Optional
 from pydantic import BaseModel, Field, model_validator
 
 TemplateName = Literal[
-    "Cyber3DPhoneScene",
-    "Network3DGlobeScene",
-    "RealBrollScene",
-    "HighResEvidenceScene",
-    "Diorama3DScene",
+    "CinematicMotionScene",
+    "ForensicPhoneUIScene",
+    "LedgerNetworkScene",
+    "EvidenceSpotlightScene",
 ]
 SpeakerName = Literal["narrator", "character_a"]
 SfxCue = Literal["sub_drop", "whoosh", "pop", "shutter"]
@@ -16,15 +15,16 @@ MediaType = Literal["video", "image", "none"]
 
 
 class ChatMessage(BaseModel):
-    """Single intercepted chat bubble for Cyber3DPhoneScene."""
+    """Single intercepted chat bubble for ForensicPhoneUIScene."""
 
     sender: str = Field(..., min_length=1)
     text: str = Field(..., min_length=1)
     incoming: bool
+    timestamp: str = Field(default="02:14 UTC")
 
 
 class LedgerData(BaseModel):
-    """Global network/telemetry metadata for Network3DGlobeScene."""
+    """Telemetry connection metadata for LedgerNetworkScene."""
 
     from_label: str = Field(..., min_length=1)
     to_label: str = Field(..., min_length=1)
@@ -33,36 +33,25 @@ class LedgerData(BaseModel):
 
 
 class Shot(BaseModel):
-    """Single V3 broadcast documentary beat."""
+    """Single V4 fast-cut (~3.0s) clause-level documentary beat."""
 
     shot_id: int = Field(..., ge=1, description="Sequential 1-based shot index.")
     speaker: SpeakerName
     narration: str = Field(
         ...,
         min_length=1,
-        description="1 crisp documentary sentence (8-12 words) flowing into a continuous script.",
+        description="1 short clause-level beat (6-10 words) flowing seamlessly into the next shot.",
     )
     template: TemplateName
-    subject_noun: str = Field(
+    subject_noun: str = Field(..., min_length=1)
+    diorama_prompt: str = Field(
         ...,
         min_length=1,
-        description="Exact physical subject on screen.",
-    )
-    yt_search_query: str = Field(
-        default="",
-        description="Targeted Pexels/stock B-roll search query for RealBrollScene.",
-    )
-    photo_search_query: str = Field(
-        default="",
-        description="Targeted encyclopedic query for Wikimedia Commons (>=1200px) real photo.",
-    )
-    diorama_prompt: str = Field(
-        default="",
-        description="Full-frame stylized 3D Blender Cycles diorama prompt.",
+        description="Detailed visual scene prompt adhering to the locked V4 dark 3D documentary style.",
     )
     hud_badge: str = Field(
         default="",
-        description="Short 2-4 word forensic tag, e.g. 'EXHIBIT A // ANOM'.",
+        description="Concise 2-4 word forensic tag, e.g. 'EXHIBIT A // ANOM'.",
     )
     chat_messages: List[ChatMessage] = Field(default_factory=list)
     ledger_data: Optional[LedgerData] = Field(default=None)
@@ -73,7 +62,7 @@ class Shot(BaseModel):
 
 
 class Storyboard(BaseModel):
-    """Root V3 storyboard enforcing 10-14 smooth shots and template alternation."""
+    """Root V4 storyboard enforcing 16-22 fast beats and template alternation."""
 
     topic: str = Field(..., min_length=1)
     title: str = Field(..., min_length=1)
@@ -81,10 +70,10 @@ class Storyboard(BaseModel):
     shots: List[Shot]
 
     @model_validator(mode="after")
-    def validate_v3_rules(self) -> "Storyboard":
-        if not (10 <= len(self.shots) <= 14):
+    def validate_v4_rules(self) -> "Storyboard":
+        if not (16 <= len(self.shots) <= 22):
             raise ValueError(
-                f"V3 pipeline requires 10 to 14 shots, got {len(self.shots)}."
+                f"V4 pipeline requires 16 to 22 shots, got {len(self.shots)}."
             )
 
         for idx in range(len(self.shots)):
@@ -94,13 +83,13 @@ class Storyboard(BaseModel):
                     f"Consecutive shots {self.shots[idx - 1].shot_id} and "
                     f"{shot.shot_id} cannot share template '{shot.template}'."
                 )
-            if shot.template == "Cyber3DPhoneScene" and not shot.chat_messages:
+            if shot.template == "ForensicPhoneUIScene" and not shot.chat_messages:
                 raise ValueError(
-                    f"Shot {shot.shot_id} uses Cyber3DPhoneScene and requires non-empty chat_messages."
+                    f"Shot {shot.shot_id} uses ForensicPhoneUIScene and requires non-empty chat_messages."
                 )
-            if shot.template == "Network3DGlobeScene" and shot.ledger_data is None:
+            if shot.template == "LedgerNetworkScene" and shot.ledger_data is None:
                 raise ValueError(
-                    f"Shot {shot.shot_id} uses Network3DGlobeScene and requires ledger_data."
+                    f"Shot {shot.shot_id} uses LedgerNetworkScene and requires ledger_data."
                 )
 
         return self

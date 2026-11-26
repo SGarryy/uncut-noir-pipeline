@@ -1,7 +1,8 @@
-"""Stage 3 (V3): Watermark-free media resolver (Pexels >=1920p, Wikimedia >=1200px, FLUX/Pollinations) + cache prune."""
+"""Stage 3 (V4): Consistent 1080p FLUX/Pollinations visuals + optional 35s-bounded I2V + cache prune."""
 
 import base64
 import hashlib
+import json
 import re
 import subprocess
 import time
@@ -21,49 +22,42 @@ from config import (
     LATEST_STORYBOARD_PATH,
     MEDIA_CACHE_DIR,
     NVIDIA_API_KEY,
-    PEXELS_API_KEY,
     WIDTH,
 )
 from schema import Shot, Storyboard
 
-STYLE_SUFFIX_DIORAMA = (
-    ", stylized 3D minimalist faceless figures, matte clay PBR shaders, "
-    "Fern and Cold Ledger 3D documentary aesthetic, moody volumetric rim lighting, "
-    "detailed 3D environment filling entire 16:9 frame, Blender Cycles render, "
-    "no text, no watermarks"
+LOCKED_STYLE_BIBLE = (
+    "dark moody 3D stylized documentary still, cinematic volumetric rim lighting, "
+    "deep shadows, teal and crimson accent glow, Unreal Engine 5 and Blender Cycles "
+    "render quality, sharp focus, 16:9 widescreen, no text, no watermarks"
 )
 
 NVIDIA_FLUX_ENDPOINTS = (
     (
-        "https://ai.api.nvidia.com/v1/genai/black-forest-labs/flux.1-schnell",
-        {"width": 1344, "height": 768, "steps": 4},
-    ),
-    (
         "https://ai.api.nvidia.com/v1/genai/black-forest-labs/flux.1-dev",
         {"width": 1344, "height": 768, "steps": 20, "cfg_scale": 3.5},
     ),
+    (
+        "https://ai.api.nvidia.com/v1/genai/black-forest-labs/flux.1-schnell",
+        {"width": 1344, "height": 768, "steps": 4},
+    ),
 )
-
-WIKIMEDIA_HEADERS = {
-    "User-Agent": "UncutSocietyPipeline/3.0 (https://github.com/SGarryy/uncut-noir-pipeline)"
-}
 
 _NVIDIA_TIMED_OUT = False
 _LAST_POLLINATIONS_TS = 0.0
+_I2V_UNAVAILABLE = False
 
 
 def _digest(payload: str) -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
-def _save_cropped_1080p_png(
-    image_bytes: bytes, output_path: Path, apply_crop: bool = True
-) -> None:
-    """Save image bytes as full-bleed 1920x1080 PNG, optionally stripping 6% edge watermarks."""
+def _save_cropped_1080p_png(image_bytes: bytes, output_path: Path) -> None:
+    """Save image bytes as 1920x1080 PNG after 6% center-crop to strip any corner watermarks."""
     with Image.open(BytesIO(image_bytes)) as img:
         rgb = img.convert("RGB")
         w, h = rgb.size
-        if apply_crop and w >= 100 and h >= 100:
+        if w >= 100 and h >= 100:
             rgb = rgb.crop((int(0.03 * w), int(0.03 * h), int(0.97 * w), int(0.97 * h)))
         if rgb.size != (WIDTH, HEIGHT):
             rgb = rgb.resize((WIDTH, HEIGHT), Image.Resampling.LANCZOS)
@@ -80,27 +74,21 @@ def _probe_video_valid(video_path: Path) -> bool:
         "-select_streams",
         "v:0",
         "-show_entries",
-        "stream=width,height",
-        "-show_entries",
         "format=duration",
         "-of",
         "default=noprint_wrappers=1:nokey=1",
         str(video_path),
     ]
     res = subprocess.run(cmd, capture_output=True, text=True)
-    if res.returncode != 0:
-        return False
-    lines = [ln.strip() for ln in res.stdout.splitlines() if ln.strip()]
-    if len(lines) < 3:
+    if res.returncode != 0 or not res.stdout.strip():
         return False
     try:
-        return float(lines[-1]) >= 0.5
+        return float(res.stdout.strip()) >= 0.5
     except ValueError:
         return False
 
 
 def _normalize_video_1080p(raw_video: Path, output_path: Path) -> bool:
-    """Normalize Pexels video to full-bleed 1920x1080 30fps H.264 MP4 (muted, <=7s)."""
     cmd = [
         "ffmpeg",
         "-y",
@@ -110,7 +98,7 @@ def _normalize_video_1080p(raw_video: Path, output_path: Path) -> bool:
         "-i",
         str(raw_video),
         "-t",
-        "7",
+        "4",
         "-vf",
         f"scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=increase,crop={WIDTH}:{HEIGHT},fps={FPS},setsar=1",
         "-c:v",
@@ -126,138 +114,6 @@ def _normalize_video_1080p(raw_video: Path, output_path: Path) -> bool:
     ]
     res = subprocess.run(cmd, capture_output=True, text=True)
     return res.returncode == 0 and _probe_video_valid(output_path)
-
-
-def _fetch_pexels_video(query: str, dest_mp4: Path) -> bool:
-    if not PEXELS_API_KEY or not query.strip():
-        return False
-    print(f"[03_media_resolver] Pexels 1080p video search: {query.strip()!r}")
-    try:
-        resp = requests.get(
-            "https://api.pexels.com/videos/search",
-            headers={"Authorization": PEXELS_API_KEY},
-            params={"query": query.strip(), "orientation": "landscape", "per_page": 8},
-            timeout=15,
-        )
-        if resp.status_code != 200:
-            return False
-        for vid in resp.json().get("videos", []):
-            files = sorted(
-                vid.get("video_files", []),
-                key=lambda f: f.get("width") or 0,
-                reverse=True,
-            )
-            for vf in files:
-                w = vf.get("width") or 0
-                h = vf.get("height") or 0
-                if vf.get("file_type") == "video/mp4" and w >= 1920 and w > h:
-                    dl = requests.get(vf["link"], timeout=30)
-                    if dl.status_code == 200 and dl.content:
-                        tmp_raw = dest_mp4.with_name(f"{dest_mp4.stem}_pexels.mp4")
-                        tmp_raw.write_bytes(dl.content)
-                        ok = _normalize_video_1080p(tmp_raw, dest_mp4)
-                        tmp_raw.unlink(missing_ok=True)
-                        if ok:
-                            return True
-    except Exception as exc:
-        print(f"[03_media_resolver] Pexels video failed: {exc}")
-    return False
-
-
-def _fetch_wikimedia_highres_photo(queries: list[str], dest_png: Path) -> bool:
-    """Fetch Wikimedia Commons photo ONLY if imageinfo width >= 1200px."""
-    for query in queries:
-        q = query.strip()
-        if not q:
-            continue
-        print(f"[03_media_resolver] Wikimedia Commons (>=1200px) search: {q!r}")
-        try:
-            resp = requests.get(
-                "https://commons.wikimedia.org/w/api.php",
-                headers=WIKIMEDIA_HEADERS,
-                params={
-                    "action": "query",
-                    "generator": "search",
-                    "gsrsearch": q,
-                    "gsrnamespace": 6,
-                    "gsrlimit": 10,
-                    "prop": "imageinfo",
-                    "iiprop": "url|mime|size",
-                    "format": "json",
-                },
-                timeout=15,
-            )
-            if resp.status_code != 200:
-                continue
-            pages = (resp.json().get("query") or {}).get("pages", {})
-            for page in pages.values():
-                info_list = page.get("imageinfo") or []
-                if not info_list:
-                    continue
-                info = info_list[0]
-                mime = (info.get("mime") or "").lower()
-                url = info.get("url") or ""
-                width = int(info.get("width") or 0)
-                height = int(info.get("height") or 0)
-                if mime not in ("image/jpeg", "image/png") or not url:
-                    continue
-                if width < 1200 or height < 600:
-                    continue
-                img_resp = requests.get(url, headers=WIKIMEDIA_HEADERS, timeout=25)
-                if img_resp.status_code != 200 or len(img_resp.content) < 20_000:
-                    continue
-                try:
-                    with Image.open(BytesIO(img_resp.content)) as im:
-                        if im.width < 1200:
-                            continue
-                        rgb = im.convert("RGB")
-                        # Full-bleed 16:9 center crop/scale to 1920x1080
-                        target_ratio = WIDTH / HEIGHT
-                        cur_ratio = rgb.width / rgb.height
-                        if cur_ratio > target_ratio:
-                            new_w = int(rgb.height * target_ratio)
-                            left = (rgb.width - new_w) // 2
-                            rgb = rgb.crop((left, 0, left + new_w, rgb.height))
-                        elif cur_ratio < target_ratio:
-                            new_h = int(rgb.width / target_ratio)
-                            top = (rgb.height - new_h) // 2
-                            rgb = rgb.crop((0, top, rgb.width, top + new_h))
-                        rgb = rgb.resize((WIDTH, HEIGHT), Image.Resampling.LANCZOS)
-                        rgb.save(dest_png, format="PNG")
-                    return True
-                except Exception:
-                    continue
-        except Exception as exc:
-            print(f"[03_media_resolver] Wikimedia error for {q!r}: {exc}")
-    return False
-
-
-def _fetch_pexels_highres_photo(query: str, dest_png: Path) -> bool:
-    if not PEXELS_API_KEY or not query.strip():
-        return False
-    print(f"[03_media_resolver] Pexels photo search: {query.strip()!r}")
-    try:
-        resp = requests.get(
-            "https://api.pexels.com/v1/search",
-            headers={"Authorization": PEXELS_API_KEY},
-            params={"query": query.strip(), "orientation": "landscape", "per_page": 6},
-            timeout=15,
-        )
-        if resp.status_code != 200:
-            return False
-        for photo in resp.json().get("photos", []):
-            if (photo.get("width") or 0) < 1200:
-                continue
-            src_url = (photo.get("src") or {}).get("large2x") or (photo.get("src") or {}).get("original")
-            if not src_url:
-                continue
-            dl = requests.get(src_url, timeout=20)
-            if dl.status_code == 200 and dl.content:
-                _save_cropped_1080p_png(dl.content, dest_png, apply_crop=False)
-                return True
-    except Exception as exc:
-        print(f"[03_media_resolver] Pexels photo failed: {exc}")
-    return False
 
 
 def _fetch_nvidia_flux(full_prompt: str) -> bytes:
@@ -304,12 +160,12 @@ def _fetch_nvidia_flux(full_prompt: str) -> bytes:
     raise RuntimeError(f"All NVIDIA NIM endpoints failed: {last_err}")
 
 
-def _fetch_pollinations(full_prompt: str, seed: int) -> bytes:
+def _fetch_pollinations_flux(full_prompt: str, seed: int) -> bytes:
     global _LAST_POLLINATIONS_TS
     encoded = quote(full_prompt, safe="")
     url = (
         f"https://image.pollinations.ai/prompt/{encoded}"
-        f"?width={WIDTH}&height={HEIGHT}&nologo=true&seed={seed}"
+        f"?model=flux&width={WIDTH}&height={HEIGHT}&nologo=true&seed={seed}"
     )
     last_err: Exception | None = None
     for attempt in range(1, 9):
@@ -319,7 +175,7 @@ def _fetch_pollinations(full_prompt: str, seed: int) -> bytes:
             print(f"[03_media_resolver] Waiting {cooldown}s for Pollinations free-tier cooldown...")
             time.sleep(cooldown)
 
-        print(f"[03_media_resolver] Requesting Pollinations (attempt {attempt}/8)...")
+        print(f"[03_media_resolver] Requesting Pollinations FLUX (attempt {attempt}/8)...")
         try:
             resp = requests.get(url, timeout=60)
             _LAST_POLLINATIONS_TS = time.time()
@@ -371,87 +227,130 @@ def _fetch_gemini_image(full_prompt: str) -> bytes:
     raise RuntimeError("All Gemini image fallback models failed.")
 
 
-def _generate_3d_diorama_png(prompt_base: str, dest_png: Path, seed: int) -> None:
-    full_prompt = f"{prompt_base.strip()}{STYLE_SUFFIX_DIORAMA}"
-    try:
-        img_bytes = _fetch_nvidia_flux(full_prompt)
-    except Exception as nvidia_exc:
-        print(f"[03_media_resolver] NVIDIA fallback triggered ({nvidia_exc})")
-        try:
-            img_bytes = _fetch_pollinations(full_prompt, seed)
-        except Exception as poll_exc:
-            print(f"[03_media_resolver] Pollinations failed ({poll_exc}); trying Gemini image...")
-            img_bytes = _fetch_gemini_image(full_prompt)
+def _attempt_free_i2v(image_path: Path, prompt: str, dest_mp4: Path) -> bool:
+    """Try free HuggingFace CogVideoX Gradio I2V space within a strict 35s deadline."""
+    global _I2V_UNAVAILABLE
+    if _I2V_UNAVAILABLE:
+        return False
 
-    _save_cropped_1080p_png(img_bytes, dest_png, apply_crop=True)
-    print(f"[03_media_resolver] Saved 1080p 3D PNG (6% cropped): {dest_png.name}")
+    deadline = time.time() + 35.0
+    space_base = "https://thudm-cogvideox-5b-space.hf.space"
+    try:
+        print(f"[03_media_resolver] Attempting free I2V (CogVideoX, 35s timeout) on {image_path.name}...")
+        with image_path.open("rb") as f:
+            up = requests.post(
+                f"{space_base}/gradio_api/upload",
+                files={"files": (image_path.name, f, "image/png")},
+                timeout=12,
+            )
+        if up.status_code != 200:
+            raise RuntimeError(f"Upload HTTP {up.status_code}")
+        uploaded = up.json()
+        if not uploaded:
+            raise RuntimeError("Empty upload response")
+
+        remaining = max(5.0, deadline - time.time())
+        call_resp = requests.post(
+            f"{space_base}/gradio_api/call/generate",
+            json={
+                "data": [
+                    f"subtle cinematic camera push-in, {prompt[:160]}",
+                    {"path": uploaded[0]},
+                    None,
+                    1.0,
+                    6.0,
+                ]
+            },
+            timeout=min(12.0, remaining),
+        )
+        if call_resp.status_code != 200:
+            raise RuntimeError(f"Call HTTP {call_resp.status_code}")
+        event_id = call_resp.json().get("event_id")
+        if not event_id:
+            raise RuntimeError("Missing Gradio event_id")
+
+        remaining = max(3.0, deadline - time.time())
+        stream_resp = requests.get(
+            f"{space_base}/gradio_api/call/generate/{event_id}",
+            timeout=remaining,
+            stream=True,
+        )
+        video_url = None
+        for raw_line in stream_resp.iter_lines(decode_unicode=True):
+            if time.time() > deadline:
+                raise TimeoutError("I2V exceeded 35s budget")
+            if raw_line and raw_line.startswith("data: "):
+                payload = json.loads(raw_line[6:])
+                if isinstance(payload, list) and payload:
+                    first = payload[0]
+                    if isinstance(first, dict) and first.get("video", {}).get("url"):
+                        video_url = first["video"]["url"]
+                        break
+                    if isinstance(first, dict) and first.get("url"):
+                        video_url = first["url"]
+                        break
+        if not video_url:
+            raise RuntimeError("No video URL in I2V stream")
+
+        dl = requests.get(video_url, timeout=15)
+        if dl.status_code == 200 and dl.content:
+            tmp_mp4 = dest_mp4.with_name(f"{dest_mp4.stem}_i2v_raw.mp4")
+            tmp_mp4.write_bytes(dl.content)
+            ok = _normalize_video_1080p(tmp_mp4, dest_mp4)
+            tmp_mp4.unlink(missing_ok=True)
+            if ok:
+                return True
+    except Exception as exc:
+        print(f"[03_media_resolver] I2V unavailable/timed out ({exc}); using 2.5D parallax image fallback.")
+        _I2V_UNAVAILABLE = True
+    return False
+
+
+def _ensure_style_prompt(prompt: str) -> str:
+    clean = prompt.strip().rstrip(".")
+    if "Unreal Engine 5" not in clean:
+        return f"{clean}, {LOCKED_STYLE_BIBLE}"
+    return clean
 
 
 def _resolve_shot_media(shot: Shot) -> tuple[str, str]:
-    seed = 3000 + shot.shot_id
-    diorama_base = (
-        shot.diorama_prompt.strip()
-        or f"dark atmospheric 3D scene depicting {shot.subject_noun}, forensic thriller environment"
+    seed = 4000 + shot.shot_id
+    full_prompt = _ensure_style_prompt(
+        shot.diorama_prompt or f"{shot.subject_noun}, {shot.narration}"
     )
-
-    if shot.template in ("Cyber3DPhoneScene", "Network3DGlobeScene"):
-        # Pure WebGL ThreeCanvas scenes require zero scraped media
-        return "", "none"
-
-    if shot.template == "RealBrollScene":
-        query = shot.yt_search_query.strip() or shot.subject_noun
-        key = _digest(f"RealBrollScene|v3|{query}|{diorama_base}")
-        mp4_path = MEDIA_CACHE_DIR / f"{key}.mp4"
-        png_path = MEDIA_CACHE_DIR / f"{key}.png"
-
-        if _probe_video_valid(mp4_path):
-            print(f"[03_media_resolver] Shot {shot.shot_id:02d} Pexels video cache hit: {mp4_path.name}")
-            return mp4_path.relative_to(BASE_DIR).as_posix(), "video"
-        if png_path.exists() and png_path.stat().st_size > 0:
-            print(f"[03_media_resolver] Shot {shot.shot_id:02d} B-roll 3D fallback cache hit: {png_path.name}")
-            return png_path.relative_to(BASE_DIR).as_posix(), "image"
-
-        if _fetch_pexels_video(query, mp4_path):
-            return mp4_path.relative_to(BASE_DIR).as_posix(), "video"
-
-        print(f"[03_media_resolver] Shot {shot.shot_id:02d} RealBrollScene generating clean 3D scene...")
-        _generate_3d_diorama_png(diorama_base, png_path, seed)
-        return png_path.relative_to(BASE_DIR).as_posix(), "image"
-
-    if shot.template == "HighResEvidenceScene":
-        key = _digest(f"HighResEvidenceScene|v3|{shot.photo_search_query}|{shot.subject_noun}|{diorama_base}")
-        png_path = MEDIA_CACHE_DIR / f"{key}.png"
-        if png_path.exists() and png_path.stat().st_size > 0:
-            print(f"[03_media_resolver] Shot {shot.shot_id:02d} high-res evidence cache hit: {png_path.name}")
-            return png_path.relative_to(BASE_DIR).as_posix(), "image"
-
-        queries = [q for q in (shot.photo_search_query, shot.subject_noun) if q.strip()]
-        if _fetch_wikimedia_highres_photo(queries, png_path):
-            return png_path.relative_to(BASE_DIR).as_posix(), "image"
-        if _fetch_pexels_highres_photo(shot.photo_search_query or shot.subject_noun, png_path):
-            return png_path.relative_to(BASE_DIR).as_posix(), "image"
-
-        print(f"[03_media_resolver] Shot {shot.shot_id:02d} HighResEvidenceScene falling back to 1080p 3D forensic photo...")
-        _generate_3d_diorama_png(
-            f"full-bleed forensic photograph of {shot.subject_noun}, {diorama_base}",
-            png_path,
-            seed,
-        )
-        return png_path.relative_to(BASE_DIR).as_posix(), "image"
-
-    # Diorama3DScene -> full-bleed 1920x1080 3D scene
-    key = _digest(f"Diorama3DScene|v3|{diorama_base}")
+    key = _digest(f"v4|{shot.template}|{full_prompt}")
     png_path = MEDIA_CACHE_DIR / f"{key}.png"
-    if png_path.exists() and png_path.stat().st_size > 0:
-        print(f"[03_media_resolver] Shot {shot.shot_id:02d} diorama cache hit: {png_path.name}")
-        return png_path.relative_to(BASE_DIR).as_posix(), "image"
+    mp4_path = MEDIA_CACHE_DIR / f"{key}.mp4"
 
-    _generate_3d_diorama_png(diorama_base, png_path, seed)
+    if shot.template == "CinematicMotionScene" and _probe_video_valid(mp4_path):
+        print(f"[03_media_resolver] Shot {shot.shot_id:02d} I2V video cache hit: {mp4_path.name}")
+        return mp4_path.relative_to(BASE_DIR).as_posix(), "video"
+
+    if png_path.exists() and png_path.stat().st_size > 0:
+        print(f"[03_media_resolver] Shot {shot.shot_id:02d} plate cache hit: {png_path.name}")
+    else:
+        try:
+            img_bytes = _fetch_nvidia_flux(full_prompt)
+        except Exception as nvidia_exc:
+            print(f"[03_media_resolver] NVIDIA fallback triggered ({nvidia_exc})")
+            try:
+                img_bytes = _fetch_pollinations_flux(full_prompt, seed)
+            except Exception as poll_exc:
+                print(f"[03_media_resolver] Pollinations failed ({poll_exc}); trying Gemini image...")
+                img_bytes = _fetch_gemini_image(full_prompt)
+
+        _save_cropped_1080p_png(img_bytes, png_path)
+        print(f"[03_media_resolver] Saved 1080p V4 plate (6% cropped): {png_path.name}")
+
+    if shot.template == "CinematicMotionScene":
+        if _attempt_free_i2v(png_path, full_prompt, mp4_path):
+            return mp4_path.relative_to(BASE_DIR).as_posix(), "video"
+
     return png_path.relative_to(BASE_DIR).as_posix(), "image"
 
 
 def run_media_resolver() -> None:
-    """Resolve watermark-free high-res media for all shots and prune orphaned cache files."""
+    """Resolve consistent 1080p V4 visuals + optional I2V clips and prune orphaned cache."""
     if not LATEST_STORYBOARD_PATH.exists():
         raise FileNotFoundError(
             f"Storyboard not found at {LATEST_STORYBOARD_PATH}. Run 01_script_director.py first."
@@ -468,7 +367,7 @@ def run_media_resolver() -> None:
         shot.media_type = media_type  # type: ignore[assignment]
         print(
             f"[03_media_resolver] Shot {shot.shot_id:02d} ({shot.template}) -> "
-            f"{shot.media_type}: {shot.media_path or 'WebGL-native'}"
+            f"{shot.media_type}: {shot.media_path}"
         )
 
     LATEST_STORYBOARD_PATH.write_text(

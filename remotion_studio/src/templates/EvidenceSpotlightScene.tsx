@@ -2,35 +2,36 @@ import React from "react";
 import { AbsoluteFill, Img, interpolate } from "remotion";
 import type { Shot } from "../types";
 import {
+  DustParticlesLayer,
   HudBadge,
   NOIR_EASE,
   resolveAssetSrc,
   useNoirCamera,
 } from "../utils/motion";
 
-export const HighResEvidenceScene: React.FC<{ shot: Shot }> = ({ shot }) => {
-  const { frame, durationInFrames, progress, driftX, driftY } = useNoirCamera(1.08, 4);
+export const EvidenceSpotlightScene: React.FC<{ shot: Shot }> = ({ shot }) => {
+  const { frame, durationInFrames, progress, driftX, driftY } = useNoirCamera(1.08, 3.5);
   const src = resolveAssetSrc(shot.media_path);
 
-  const kbScale = interpolate(progress, [0, 1], [1.02, 1.09]);
-  const kbPanX = interpolate(progress, [0, 1], [-18, 18]) + driftX;
-  const kbPanY = interpolate(progress, [0, 1], [10, -10]) + driftY;
+  const kbScale = interpolate(progress, [0, 1], [1.01, 1.08]);
+  const kbPanX = interpolate(progress, [0, 1], [-14, 14]) + driftX;
+  const kbPanY = interpolate(progress, [0, 1], [8, -8]) + driftY;
 
-  const reticleScale = interpolate(
+  const frameScale = interpolate(
     frame,
     [0, Math.round(durationInFrames * 0.55)],
-    [1.26, 1.0],
+    [1.22, 1.0],
     {
       extrapolateLeft: "clamp",
       extrapolateRight: "clamp",
       easing: NOIR_EASE,
     }
   );
-  const scanY = interpolate(progress, [0, 1], [12, 88]);
+  const scanY = interpolate(progress, [0, 1], [16, 84]);
 
   return (
-    <AbsoluteFill style={{ backgroundColor: "#090D16", overflow: "hidden" }}>
-      {/* Full-bleed 1920x1080 sharp evidence photo with multi-axis Ken Burns */}
+    <AbsoluteFill style={{ backgroundColor: "#070B12", overflow: "hidden" }}>
+      {/* Full-bleed dark visual plate */}
       <AbsoluteFill
         style={{
           transform: `translate3d(${kbPanX.toFixed(2)}px, ${kbPanY.toFixed(2)}px, 0) scale(${kbScale.toFixed(4)})`,
@@ -43,22 +44,15 @@ export const HighResEvidenceScene: React.FC<{ shot: Shot }> = ({ shot }) => {
               width: "100%",
               height: "100%",
               objectFit: "cover",
-              filter: "contrast(1.08) saturate(0.92) brightness(0.9)",
+              filter: "contrast(1.08) brightness(0.92)",
             }}
           />
         ) : null}
       </AbsoluteFill>
 
-      {/* Subtle rack-focus edge vignette */}
-      <AbsoluteFill
-        style={{
-          pointerEvents: "none",
-          background:
-            "radial-gradient(circle at 50% 48%, rgba(9, 13, 22, 0) 42%, rgba(9, 13, 22, 0.78) 100%)",
-        }}
-      />
+      <DustParticlesLayer />
 
-      {/* Animated crimson forensic scanline */}
+      {/* Horizontal forensic scanline sweep */}
       <div
         style={{
           position: "absolute",
@@ -67,13 +61,13 @@ export const HighResEvidenceScene: React.FC<{ shot: Shot }> = ({ shot }) => {
           top: `${scanY.toFixed(2)}%`,
           height: 2,
           background:
-            "linear-gradient(90deg, transparent 0%, rgba(239, 68, 68, 0.7) 50%, transparent 100%)",
-          boxShadow: "0 0 18px rgba(239, 68, 68, 0.6)",
+            "linear-gradient(90deg, transparent 0%, rgba(45, 212, 191, 0.78) 50%, transparent 100%)",
+          boxShadow: "0 0 18px rgba(45, 212, 191, 0.65)",
           pointerEvents: "none",
         }}
       />
 
-      {/* Animated crimson corner highlight reticle */}
+      {/* Sharp illuminated inspection spotlight frame + corner brackets */}
       <AbsoluteFill
         style={{
           justifyContent: "center",
@@ -84,9 +78,12 @@ export const HighResEvidenceScene: React.FC<{ shot: Shot }> = ({ shot }) => {
         <div
           style={{
             position: "relative",
-            width: 520,
-            height: 340,
-            transform: `scale(${reticleScale.toFixed(4)})`,
+            width: 780,
+            height: 460,
+            transform: `scale(${frameScale.toFixed(4)})`,
+            boxShadow:
+              "0 0 0 9999px rgba(6, 9, 15, 0.52), 0 0 38px rgba(45, 212, 191, 0.22)",
+            borderRadius: 6,
           }}
         >
           {[
@@ -99,8 +96,8 @@ export const HighResEvidenceScene: React.FC<{ shot: Shot }> = ({ shot }) => {
               key={idx}
               style={{
                 position: "absolute",
-                width: 40,
-                height: 40,
+                width: 44,
+                height: 44,
                 ...corner,
               }}
             />
@@ -108,7 +105,7 @@ export const HighResEvidenceScene: React.FC<{ shot: Shot }> = ({ shot }) => {
         </div>
       </AbsoluteFill>
 
-      <HudBadge label={shot.hud_badge || `EVIDENCE // ${shot.subject_noun}`} />
+      <HudBadge label={shot.hud_badge || `SPOTLIGHT // ${shot.subject_noun}`} />
     </AbsoluteFill>
   );
 };

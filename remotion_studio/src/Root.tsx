@@ -11,7 +11,7 @@ export const RemotionRoot: React.FC = () => {
   const totalFrames = Math.max(
     1,
     shots.reduce(
-      (acc, shot) => acc + Math.ceil((shot.actual_duration_sec || 3.4) * 30),
+      (acc, shot) => acc + Math.ceil((shot.actual_duration_sec || 3.2) * 30),
       0
     )
   );
@@ -31,7 +31,7 @@ export const RemotionRoot: React.FC = () => {
         const durationInFrames = Math.max(
           1,
           shotList.reduce(
-            (acc, s) => acc + Math.ceil((s.actual_duration_sec || 3.4) * 30),
+            (acc, s) => acc + Math.ceil((s.actual_duration_sec || 3.2) * 30),
             0
           )
         );

@@ -1,4 +1,4 @@
-"""Stage 2 (V3): Single-pass continuous voiceover synthesis + WordBoundary alignment & broadcast ASS subs."""
+"""Stage 2 (V4): Continuous single-file voiceover, tight WordBoundary clause alignment, and broadcast ASS subs."""
 
 import asyncio
 import hashlib
@@ -16,6 +16,7 @@ from schema import Storyboard
 VOICE_NAME = "en-GB-RyanNeural"
 VOICE_RATE = "-4%"
 VOICE_PITCH = "-2Hz"
+VOICE_CACHE_PREFIX = "v4_"
 VOICE_FULL_PATH = AUDIO_CACHE_DIR / "voice_full.mp3"
 
 ACRONYM_MAP: list[tuple[re.Pattern[str], str]] = [
@@ -26,13 +27,29 @@ ACRONYM_MAP: list[tuple[re.Pattern[str], str]] = [
 ]
 
 
-def _normalize_for_tts(text: str) -> str:
+def normalize_for_tts(text: str, is_last: bool = False) -> str:
+    """Normalize acronyms while preserving clause punctuation for smooth continuous cadence."""
     cleaned = text.strip()
     for pattern, replacement in ACRONYM_MAP:
         cleaned = pattern.sub(replacement, cleaned)
-    if cleaned and cleaned[-1] not in ".!?":
+    if is_last and cleaned and cleaned[-1] not in ".!?":
         cleaned += "."
     return cleaned
+
+
+def build_continuous_paragraph(storyboard: Storyboard) -> tuple[list[str], str]:
+    total = len(storyboard.shots)
+    clauses = [
+        normalize_for_tts(shot.narration, is_last=(idx == total - 1))
+        for idx, shot in enumerate(storyboard.shots)
+    ]
+    return clauses, " ".join(clauses)
+
+
+def compute_voice_cache_hash(full_paragraph: str) -> str:
+    return hashlib.sha256(
+        f"{VOICE_NAME}|{VOICE_RATE}|{VOICE_PITCH}|{full_paragraph}".encode("utf-8")
+    ).hexdigest()
 
 
 def _alnum_len(text: str) -> int:
@@ -79,7 +96,6 @@ def _escape_ass_text(text: str) -> str:
 
 
 def _wrap_max_42(text: str, max_chars: int = 42) -> list[str]:
-    """Split text into clean broadcast chunks where every line is <= 42 chars."""
     words = text.strip().split()
     lines: list[str] = []
     current = ""
@@ -121,22 +137,22 @@ async def _synthesize_continuous(full_text: str, mp3_out: Path) -> list[dict]:
     return boundaries
 
 
-def _align_shots_to_boundaries(
-    normalized_sentences: list[str],
+def _align_clauses_to_boundaries(
+    clauses: list[str],
     boundaries: list[dict],
     total_duration: float,
 ) -> list[tuple[float, float, list[dict]]]:
-    """Map WordBoundary events sequentially to each shot sentence with zero drift."""
+    """Map WordBoundary events sequentially to every short clause with zero drift."""
     shot_word_groups: list[list[dict]] = []
     ev_idx = 0
     total_events = len(boundaries)
 
-    for sent_idx, sentence in enumerate(normalized_sentences):
-        target_chars = _alnum_len(sentence)
+    for sent_idx, clause in enumerate(clauses):
+        target_chars = _alnum_len(clause)
         accum_chars = 0
         group: list[dict] = []
 
-        if sent_idx == len(normalized_sentences) - 1:
+        if sent_idx == len(clauses) - 1:
             group = boundaries[ev_idx:]
             ev_idx = total_events
         else:
@@ -148,7 +164,6 @@ def _align_shots_to_boundaries(
 
         shot_word_groups.append(group)
 
-    # Place cut boundaries at midpoint of breath pauses between sentences
     spans: list[tuple[float, float, list[dict]]] = []
     start_cursor = 0.0
     for idx, group in enumerate(shot_word_groups):
@@ -178,7 +193,7 @@ def _write_broadcast_ass(
     header = "\n".join(
         [
             "[Script Info]",
-            "Title: Uncut Society V3 Broadcast Subtitles",
+            "Title: Uncut Society V4 Broadcast Subtitles",
             "ScriptType: v4.00+",
             "PlayResX: 1920",
             "PlayResY: 1080",
@@ -193,8 +208,8 @@ def _write_broadcast_ass(
                 "Alignment, MarginL, MarginR, MarginV, Encoding"
             ),
             (
-                "Style: Default,Arial,40,&H00F9F5F1,&H000000FF,&H00160D09,"
-                "&H70160D09,0,0,0,0,100,100,0,0,1,1.8,1.5,2,90,90,52,1"
+                "Style: Default,Arial,38,&H00FCFAF8,&H000000FF,&H00160D09,"
+                "&H70160D09,0,0,0,0,100,100,0,0,1,1.8,1.5,2,90,90,48,1"
             ),
             "",
             "[Events]",
@@ -208,7 +223,6 @@ def _write_broadcast_ass(
         if not lines:
             continue
 
-        # Distribute line timings proportionally across shot's spoken words
         total_line_chars = sum(max(1, _alnum_len(ln)) for ln in lines)
         spoken_start = word_events[0]["start_sec"] if word_events else shot_start
         spoken_end = word_events[-1]["end_sec"] if word_events else shot_end
@@ -232,7 +246,7 @@ def _write_broadcast_ass(
 
 
 async def generate_continuous_voice_and_subs() -> None:
-    """Synthesize a single continuous voice_full.mp3, align shots via WordBoundary, and write master.ass."""
+    """Synthesize continuous voice_full.mp3, align tight clauses via WordBoundary, and write master.ass."""
     if not LATEST_STORYBOARD_PATH.exists():
         raise FileNotFoundError(
             f"Storyboard not found at {LATEST_STORYBOARD_PATH}. Run 01_script_director.py first."
@@ -243,14 +257,10 @@ async def generate_continuous_voice_and_subs() -> None:
         LATEST_STORYBOARD_PATH.read_text(encoding="utf-8")
     )
 
-    normalized_sentences = [_normalize_for_tts(shot.narration) for shot in storyboard.shots]
-    full_paragraph = " ".join(normalized_sentences)
-
-    cache_hash = hashlib.sha256(
-        f"{VOICE_NAME}|{VOICE_RATE}|{VOICE_PITCH}|{full_paragraph}".encode("utf-8")
-    ).hexdigest()
-    cached_mp3 = AUDIO_CACHE_DIR / f"v3_{cache_hash}.mp3"
-    cached_meta = AUDIO_CACHE_DIR / f"v3_{cache_hash}.json"
+    clauses, full_paragraph = build_continuous_paragraph(storyboard)
+    cache_hash = compute_voice_cache_hash(full_paragraph)
+    cached_mp3 = AUDIO_CACHE_DIR / f"{VOICE_CACHE_PREFIX}{cache_hash}.mp3"
+    cached_meta = AUDIO_CACHE_DIR / f"{VOICE_CACHE_PREFIX}{cache_hash}.json"
 
     if (
         cached_mp3.exists()
@@ -262,7 +272,7 @@ async def generate_continuous_voice_and_subs() -> None:
         boundaries = json.loads(cached_meta.read_text(encoding="utf-8"))
     else:
         print(
-            f"[02_voice_and_subs] Synthesizing continuous narration ({len(storyboard.shots)} beats) "
+            f"[02_voice_and_subs] Synthesizing continuous V4 narration ({len(storyboard.shots)} beats) "
             f"via {VOICE_NAME}..."
         )
         boundaries = await _synthesize_continuous(full_paragraph, cached_mp3)
@@ -271,7 +281,7 @@ async def generate_continuous_voice_and_subs() -> None:
     shutil.copy2(cached_mp3, VOICE_FULL_PATH)
     total_duration = round(_probe_duration(VOICE_FULL_PATH), 3)
 
-    spans = _align_shots_to_boundaries(normalized_sentences, boundaries, total_duration)
+    spans = _align_clauses_to_boundaries(clauses, boundaries, total_duration)
 
     running_sum = 0.0
     for idx, (shot, (start_s, end_s, _)) in enumerate(zip(storyboard.shots, spans)):

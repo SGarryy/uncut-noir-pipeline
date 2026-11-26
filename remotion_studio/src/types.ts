@@ -1,9 +1,8 @@
 export type TemplateName =
-  | "Cyber3DPhoneScene"
-  | "Network3DGlobeScene"
-  | "RealBrollScene"
-  | "HighResEvidenceScene"
-  | "Diorama3DScene";
+  | "CinematicMotionScene"
+  | "ForensicPhoneUIScene"
+  | "LedgerNetworkScene"
+  | "EvidenceSpotlightScene";
 
 export type SpeakerName = "narrator" | "character_a";
 
@@ -15,6 +14,7 @@ export interface ChatMessage {
   sender: string;
   text: string;
   incoming: boolean;
+  timestamp?: string;
 }
 
 export interface LedgerData {
@@ -30,8 +30,6 @@ export interface Shot {
   narration: string;
   template: TemplateName;
   subject_noun: string;
-  yt_search_query: string;
-  photo_search_query: string;
   diorama_prompt: string;
   hud_badge: string;
   chat_messages: ChatMessage[];

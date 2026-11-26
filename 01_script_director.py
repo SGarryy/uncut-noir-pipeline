@@ -1,4 +1,4 @@
-"""Stage 1 (V3): Generate and cache a 10-14 beat continuous broadcast documentary storyboard."""
+"""Stage 1 (V4): Generate and cache a fast-cut 18-20 beat grounded documentary storyboard."""
 
 import argparse
 import hashlib
@@ -12,21 +12,28 @@ from groq import Groq
 from config import GEMINI_API_KEY, GROQ_API_KEY, LATEST_STORYBOARD_PATH, SCRIPTS_CACHE_DIR
 from schema import Storyboard
 
-SYSTEM_PROMPT = """You are the showrunner and director for the "Uncut Society" V3 Broadcast 3D Documentary Engine.
+LOCKED_STYLE_BIBLE = (
+    "dark moody 3D stylized documentary still, cinematic volumetric rim lighting, "
+    "deep shadows, teal and crimson accent glow, Unreal Engine 5 and Blender Cycles "
+    "render quality, sharp focus, 16:9 widescreen, no text, no watermarks"
+)
 
-Output ONLY valid JSON matching the V3 Storyboard schema with these strict rules:
-1. Shot count: Generate 11 to 13 smooth documentary beats (validation requires 10 to 14 shots) for a ~40-45 second continuous narration.
-2. Continuous Narration Flow: Write each shot's `narration` as 1 crisp, natural sentence (8-12 words) so that joining all shots forms ONE cohesive, flowing documentary script with zero abrupt gaps. Always set `speaker` to "narrator".
+SYSTEM_PROMPT = f"""You are the showrunner for an "After Hour Theories x Cold Ledger" cinematic documentary engine.
+
+Output ONLY valid JSON matching the V4 Storyboard schema with these strict rules:
+1. Shot count: Generate 18 to 20 short clause-level visual beats (validation requires 16 to 22 shots) for a ~60-65 second continuous documentary.
+2. Clause-level narration: Each shot's `narration` MUST be 6-10 words (~3 seconds spoken) so every cut lands quickly, flowing seamlessly as ONE continuous documentary script. Keep trailing commas where clauses continue, and periods at sentence ends. Always set `speaker` to "narrator".
 3. Consecutive template rule: shots[i].template MUST NOT equal shots[i-1].template.
-4. Allowed V3 Templates & Requirements:
-   - `RealBrollScene`: Real-world moody atmospheric B-roll (e.g., police lights at night, server room, city aerial, courthouse). Set `yt_search_query` to a concise 2-4 word clean Pexels stock query (e.g. "police lights night", "server room dark") AND provide a `diorama_prompt` fallback.
-   - `HighResEvidenceScene`: Sharp real-world public-domain photograph from Wikimedia Commons. Set `photo_search_query` to a clean encyclopedic noun (e.g. "Google Pixel smartphone", "Federal Bureau of Investigation", "Police handcuffs") AND provide a `diorama_prompt` fallback.
-   - `Cyber3DPhoneScene`: Real WebGL 3D metallic smartphone with floating encrypted chat cards. MUST populate `chat_messages` with 2-3 realistic short messages (`sender`, `text`, `incoming`).
-   - `Network3DGlobeScene`: Real WebGL 3D dark globe with crimson node beacons, 3D trajectory arcs, and telemetry counter. MUST populate `ledger_data` (`from_label`, `to_label`, `metric_label`, `metric_value`).
-   - `Diorama3DScene`: Full-bleed 1920x1080 stylized 3D Blender Cycles scene. MUST provide a rich `diorama_prompt` (NO 2D anime, NO text).
-5. `hud_badge`: Every shot MUST include a concise 2-4 word forensic tag (e.g. "EXHIBIT A // ANOM").
-6. `sfx_cue`: Choose from "sub_drop", "whoosh", "pop", "shutter".
-7. Set `media_path` to "", `media_type` to "none", and `actual_duration_sec` to 0.0.
+4. Allowed V4 Templates:
+   - `CinematicMotionScene`: Hero dramatic atmospheric scene (command rooms, nocturnal safehouses, covert handoffs, Dawn tactical raids).
+   - `ForensicPhoneUIScene`: Intercepted encrypted chat messages. MUST populate `chat_messages` with 2-3 realistic short messages (`sender`, `text`, `incoming`, `timestamp`).
+   - `LedgerNetworkScene`: Global network routing, volume, or seizure telemetry. MUST populate `ledger_data` (`from_label`, `to_label`, `metric_label`, `metric_value`).
+   - `EvidenceSpotlightScene`: Close-up forensic object or classified dossier spotlight (modified handset, microchip, server blade, court warrant).
+5. Locked Art Direction: Every single shot MUST include a rich `diorama_prompt` ending with or incorporating this exact style bible:
+   "{LOCKED_STYLE_BIBLE}"
+6. `hud_badge`: Every shot MUST include a concise 2-4 word forensic tag (e.g., "EXHIBIT A // ANOM").
+7. `sfx_cue`: Choose from "sub_drop", "whoosh", "pop", "shutter".
+8. Set `media_path` to "", `media_type` to "none", and `actual_duration_sec` to 0.0.
 """
 
 GEMINI_MODELS = (
@@ -50,13 +57,20 @@ def _topic_hash(topic: str) -> str:
 
 def _build_user_prompt(topic: str) -> str:
     return (
-        f"Create a 12-shot continuous broadcast documentary storyboard (~40-45 seconds total) about:\n"
+        f"Research and write a factual, gripping 19-beat continuous documentary storyboard (~60 seconds) about:\n"
         f"{topic.strip()}\n\n"
-        "Include all 5 V3 templates across the 12 shots (`Cyber3DPhoneScene`, `Network3DGlobeScene`, "
-        "`RealBrollScene`, `HighResEvidenceScene`, `Diorama3DScene`), never repeat consecutive templates, "
-        "always populate `chat_messages` for `Cyber3DPhoneScene` and `ledger_data` for `Network3DGlobeScene`, "
-        "and make all 12 sentences flow seamlessly as one continuous documentary voiceover."
+        "Break narration into 18-20 tight 6-10 word clauses, alternate between "
+        "`CinematicMotionScene`, `ForensicPhoneUIScene`, `LedgerNetworkScene`, and "
+        "`EvidenceSpotlightScene`, and enforce the locked dark 3D UE5/Blender Cycles style bible on every diorama_prompt."
     )
+
+
+def _enforce_style_bible(storyboard: Storyboard) -> Storyboard:
+    for shot in storyboard.shots:
+        prompt_clean = shot.diorama_prompt.strip().rstrip(".")
+        if "Unreal Engine 5" not in prompt_clean:
+            shot.diorama_prompt = f"{prompt_clean}, {LOCKED_STYLE_BIBLE}"
+    return storyboard
 
 
 def _generate_with_gemini(prompt: str) -> Storyboard:
@@ -72,13 +86,15 @@ def _generate_with_gemini(prompt: str) -> Storyboard:
     )
     last_exc: Exception | None = None
     for model_name in GEMINI_MODELS:
+        # Try with Google Search Grounding first; if tool+schema unsupported, try grounded brief -> JSON
         try:
-            print(f"[01_script_director] Calling Gemini ({model_name})...")
+            print(f"[01_script_director] Calling Gemini ({model_name}) with Google Search Grounding...")
             response = client.models.generate_content(
                 model=model_name,
                 contents=prompt,
                 config=types.GenerateContentConfig(
                     system_instruction=SYSTEM_PROMPT,
+                    tools=[{"google_search": {}}],  # type: ignore[list-item]
                     response_mime_type="application/json",
                     response_schema=Storyboard,
                     temperature=0.7,
@@ -86,10 +102,39 @@ def _generate_with_gemini(prompt: str) -> Storyboard:
             )
             if not response.text:
                 raise RuntimeError(f"Gemini ({model_name}) returned an empty response.")
-            return Storyboard.model_validate_json(response.text)
+            return _enforce_style_bible(Storyboard.model_validate_json(response.text))
         except Exception as exc:
             last_exc = exc
-            print(f"[01_script_director] Gemini ({model_name}) error: {exc}")
+            msg = str(exc)
+            print(f"[01_script_director] Gemini ({model_name}) grounded+schema error: {msg[:260]}")
+            if "INVALID_ARGUMENT" in msg or "400" in msg:
+                try:
+                    brief_resp = client.models.generate_content(
+                        model=model_name,
+                        contents=f"Provide concise verified factual bullet points (dates, numbers, agencies, mechanism) for: {prompt}",
+                        config=types.GenerateContentConfig(
+                            tools=[{"google_search": {}}],  # type: ignore[list-item]
+                            temperature=0.3,
+                        ),
+                    )
+                    grounded_prompt = (
+                        f"{prompt}\n\nVerified facts:\n{brief_resp.text or ''}"
+                    )
+                    json_resp = client.models.generate_content(
+                        model=model_name,
+                        contents=grounded_prompt,
+                        config=types.GenerateContentConfig(
+                            system_instruction=SYSTEM_PROMPT,
+                            response_mime_type="application/json",
+                            response_schema=Storyboard,
+                            temperature=0.7,
+                        ),
+                    )
+                    if json_resp.text:
+                        return _enforce_style_bible(Storyboard.model_validate_json(json_resp.text))
+                except Exception as inner_exc:
+                    last_exc = inner_exc
+                    print(f"[01_script_director] Gemini ({model_name}) 2-step fallback error: {inner_exc}")
 
     raise RuntimeError(f"All Gemini models failed: {last_exc}")
 
@@ -107,9 +152,9 @@ def _generate_with_groq(prompt: str) -> Storyboard:
                 "role": "system",
                 "content": (
                     f"{SYSTEM_PROMPT}\n\n"
-                    f"CRITICAL: The 'shots' array MUST contain 11 to 13 objects (shot_id 1..12). "
-                    f"Every Cyber3DPhoneScene MUST have non-empty chat_messages, and every "
-                    f"Network3DGlobeScene MUST have non-null ledger_data. "
+                    f"CRITICAL: The 'shots' array MUST contain 18 to 20 objects (shot_id 1..18/19/20), "
+                    f"each narration 6-10 words. Every ForensicPhoneUIScene MUST have non-empty chat_messages, "
+                    f"and every LedgerNetworkScene MUST have non-null ledger_data. "
                     f"Strictly conform to this JSON Schema:\n{schema_json}"
                 ),
             },
@@ -123,12 +168,12 @@ def _generate_with_groq(prompt: str) -> Storyboard:
                     messages=messages,
                     response_format={"type": "json_object"},
                     temperature=0.65,
-                    max_tokens=6000,
+                    max_tokens=8000,
                 )
                 raw_content = completion.choices[0].message.content
                 if not raw_content:
                     raise RuntimeError(f"Groq ({model_name}) returned an empty response.")
-                return Storyboard.model_validate_json(raw_content)
+                return _enforce_style_bible(Storyboard.model_validate_json(raw_content))
             except Exception as exc:
                 last_exc = exc
                 print(f"[01_script_director] Groq ({model_name}) error: {exc}")
@@ -141,9 +186,9 @@ def _generate_with_groq(prompt: str) -> Storyboard:
                             "role": "user",
                             "content": (
                                 f"Your previous JSON failed Pydantic validation:\n{exc}\n\n"
-                                "Fix this immediately: output a single JSON object with 12 shots "
-                                "(shot_id 1..12), alternating templates, non-empty chat_messages on "
-                                "Cyber3DPhoneScene, and non-null ledger_data on Network3DGlobeScene."
+                                "Fix this immediately: output a single JSON object with 18 shots "
+                                "(shot_id 1..18), 6-10 words per narration, alternating templates, "
+                                "non-empty chat_messages on ForensicPhoneUIScene, and non-null ledger_data on LedgerNetworkScene."
                             ),
                         }
                     )
@@ -152,14 +197,16 @@ def _generate_with_groq(prompt: str) -> Storyboard:
 
 
 def run_director(topic: str) -> Path:
-    """Generate or load cached V3 storyboard for the given topic."""
+    """Generate or load cached V4 storyboard for the given topic."""
     SCRIPTS_CACHE_DIR.mkdir(parents=True, exist_ok=True)
     topic_digest = _topic_hash(topic)
-    cached_path = SCRIPTS_CACHE_DIR / f"v3_{topic_digest}.json"
+    cached_path = SCRIPTS_CACHE_DIR / f"v4_{topic_digest}.json"
 
     if cached_path.exists() and cached_path.stat().st_size > 0:
-        print(f"[01_script_director] V3 cache hit: {cached_path}")
-        storyboard = Storyboard.model_validate_json(cached_path.read_text(encoding="utf-8"))
+        print(f"[01_script_director] V4 cache hit: {cached_path}")
+        storyboard = _enforce_style_bible(
+            Storyboard.model_validate_json(cached_path.read_text(encoding="utf-8"))
+        )
         LATEST_STORYBOARD_PATH.write_text(
             storyboard.model_dump_json(indent=2), encoding="utf-8"
         )
@@ -176,7 +223,7 @@ def run_director(topic: str) -> Path:
     cached_path.write_text(serialized, encoding="utf-8")
     LATEST_STORYBOARD_PATH.write_text(serialized, encoding="utf-8")
     print(
-        f"[01_script_director] Saved V3 storyboard ({len(storyboard.shots)} shots) "
+        f"[01_script_director] Saved V4 storyboard ({len(storyboard.shots)} shots) "
         f"to {cached_path} and {LATEST_STORYBOARD_PATH}"
     )
     return cached_path
@@ -184,7 +231,7 @@ def run_director(topic: str) -> Path:
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Generate a validated V3 10-14 beat documentary storyboard JSON."
+        description="Generate a validated V4 16-22 beat documentary storyboard JSON."
     )
     parser.add_argument(
         "--topic",

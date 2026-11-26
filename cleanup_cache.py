@@ -1,30 +1,10 @@
 """Prune orphaned files in cache/media/ and cache/audio/ not referenced by latest_storyboard.json."""
 
-import hashlib
-import json
-import re
+from importlib import import_module
 from pathlib import Path
 
 from config import AUDIO_CACHE_DIR, BASE_DIR, LATEST_STORYBOARD_PATH, MEDIA_CACHE_DIR
 from schema import Storyboard
-
-VOICE_NAME = "en-GB-RyanNeural"
-VOICE_RATE = "-4%"
-VOICE_PITCH = "-2Hz"
-
-
-def _normalize_for_tts(text: str) -> str:
-    cleaned = text.strip()
-    for pat, rep in (
-        (re.compile(r"\bANOM\b"), "Anom"),
-        (re.compile(r"\bFBI\b"), "F.B.I."),
-        (re.compile(r"\bDEA\b"), "D.E.A."),
-        (re.compile(r"\bAFP\b"), "A.F.P."),
-    ):
-        cleaned = pat.sub(rep, cleaned)
-    if cleaned and cleaned[-1] not in ".!?":
-        cleaned += "."
-    return cleaned
 
 
 def prune_orphaned_cache() -> tuple[int, int]:
@@ -42,16 +22,16 @@ def prune_orphaned_cache() -> tuple[int, int]:
         if shot.media_path.strip():
             keep_media.add((BASE_DIR / shot.media_path).resolve())
 
-    full_paragraph = " ".join(_normalize_for_tts(s.narration) for s in storyboard.shots)
-    voice_hash = hashlib.sha256(
-        f"{VOICE_NAME}|{VOICE_RATE}|{VOICE_PITCH}|{full_paragraph}".encode("utf-8")
-    ).hexdigest()
+    voice_mod = import_module("02_voice_and_subs")
+    _, full_paragraph = voice_mod.build_continuous_paragraph(storyboard)
+    voice_hash = voice_mod.compute_voice_cache_hash(full_paragraph)
+    prefix = voice_mod.VOICE_CACHE_PREFIX
 
     keep_audio: set[Path] = {
         (AUDIO_CACHE_DIR / "voice_full.mp3").resolve(),
         (AUDIO_CACHE_DIR / "master.ass").resolve(),
-        (AUDIO_CACHE_DIR / f"v3_{voice_hash}.mp3").resolve(),
-        (AUDIO_CACHE_DIR / f"v3_{voice_hash}.json").resolve(),
+        (AUDIO_CACHE_DIR / f"{prefix}{voice_hash}.mp3").resolve(),
+        (AUDIO_CACHE_DIR / f"{prefix}{voice_hash}.json").resolve(),
     }
 
     removed_media = 0

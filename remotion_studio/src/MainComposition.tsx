@@ -1,37 +1,34 @@
 import React from "react";
 import { AbsoluteFill, Series } from "remotion";
 import type { Shot, Storyboard } from "./types";
-import { Cyber3DPhoneScene } from "./templates/Cyber3DPhoneScene";
-import { Diorama3DScene } from "./templates/Diorama3DScene";
-import { HighResEvidenceScene } from "./templates/HighResEvidenceScene";
-import { Network3DGlobeScene } from "./templates/Network3DGlobeScene";
-import { RealBrollScene } from "./templates/RealBrollScene";
+import { CinematicMotionScene } from "./templates/CinematicMotionScene";
+import { EvidenceSpotlightScene } from "./templates/EvidenceSpotlightScene";
+import { ForensicPhoneUIScene } from "./templates/ForensicPhoneUIScene";
+import { LedgerNetworkScene } from "./templates/LedgerNetworkScene";
 
 const renderShotTemplate = (shot: Shot): React.ReactNode => {
   switch (shot.template) {
-    case "Cyber3DPhoneScene":
-      return <Cyber3DPhoneScene shot={shot} />;
-    case "Network3DGlobeScene":
-      return <Network3DGlobeScene shot={shot} />;
-    case "RealBrollScene":
-      return <RealBrollScene shot={shot} />;
-    case "HighResEvidenceScene":
-      return <HighResEvidenceScene shot={shot} />;
-    case "Diorama3DScene":
-      return <Diorama3DScene shot={shot} />;
+    case "CinematicMotionScene":
+      return <CinematicMotionScene shot={shot} />;
+    case "ForensicPhoneUIScene":
+      return <ForensicPhoneUIScene shot={shot} />;
+    case "LedgerNetworkScene":
+      return <LedgerNetworkScene shot={shot} />;
+    case "EvidenceSpotlightScene":
+      return <EvidenceSpotlightScene shot={shot} />;
     default:
-      return <Diorama3DScene shot={shot} />;
+      return <CinematicMotionScene shot={shot} />;
   }
 };
 
 export const MainComposition: React.FC<Storyboard> = ({ shots = [] }) => {
   return (
-    <AbsoluteFill style={{ backgroundColor: "#090D16" }}>
+    <AbsoluteFill style={{ backgroundColor: "#070B12" }}>
       <Series>
         {shots.map((shot) => {
           const durationInFrames = Math.max(
             1,
-            Math.ceil((shot.actual_duration_sec || 3.4) * 30)
+            Math.ceil((shot.actual_duration_sec || 3.2) * 30)
           );
           return (
             <Series.Sequence
