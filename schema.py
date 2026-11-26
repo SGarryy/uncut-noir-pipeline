@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import Counter
 from typing import List, Literal
 
 from pydantic import BaseModel, Field, model_validator
@@ -7,9 +8,19 @@ from pydantic import BaseModel, Field, model_validator
 SceneSet = Literal[
     "DaylightTradingFloor3D",
     "SecretBackroomTerminal3D",
+    "NewspaperHeadline3D",
+    "EuropeNetworkMap3D",
     "GlobalMarketTicker3D",
     "ExecutiveBoardroom3D",
     "FederalCourtroom3D",
+]
+
+CameraMove = Literal[
+    "dolly_out",
+    "lateral_truck",
+    "orbital_arc",
+    "crane_drop",
+    "static_tripod",
 ]
 
 CharacterPose = Literal[
@@ -18,14 +29,6 @@ CharacterPose = Literal[
     "pointing",
     "panicked_hands_on_head",
     "defending",
-]
-
-CameraPreset = Literal[
-    "establish_wide",
-    "hero_low_angle",
-    "ots_focus",
-    "reaction_closeup",
-    "dramatic_push",
 ]
 
 SpeakerType = Literal["narrator", "character_a"]
@@ -40,12 +43,12 @@ SfxCue = Literal[
 
 
 class Shot(BaseModel):
-    shot_id: int = Field(..., ge=1, le=12)
+    shot_id: int = Field(..., ge=1, le=14)
     speaker: SpeakerType = "narrator"
     narration: str = Field(..., min_length=4, max_length=260)
     scene_set: SceneSet
     character_pose: CharacterPose
-    camera_preset: CameraPreset
+    camera_move: CameraMove
     hud_metric: str = ""
     sfx_cue: SfxCue = "whoosh"
     actual_duration_sec: float = Field(default=0.0, ge=0.0)
@@ -57,10 +60,10 @@ class Storyboard(BaseModel):
     shots: List[Shot]
 
     @model_validator(mode="after")
-    def validate_v6_rules(self) -> "Storyboard":
-        if not (10 <= len(self.shots) <= 12):
+    def validate_v7_rules(self) -> "Storyboard":
+        if not (12 <= len(self.shots) <= 14):
             raise ValueError(
-                f"V6 pipeline requires 10 to 12 shots for 3.2s pacing, got {len(self.shots)}."
+                f"V7 pipeline requires 12 to 14 beats (~42-48s), got {len(self.shots)}."
             )
 
         for idx, shot in enumerate(self.shots):
@@ -74,19 +77,32 @@ class Storyboard(BaseModel):
                     f"Consecutive shots {shot.shot_id - 1} and {shot.shot_id} cannot share "
                     f"scene_set '{shot.scene_set}'."
                 )
+            if idx > 0 and shot.camera_move == self.shots[idx - 1].camera_move:
+                raise ValueError(
+                    f"Consecutive shots {shot.shot_id - 1} and {shot.shot_id} cannot share "
+                    f"camera_move '{shot.camera_move}'."
+                )
 
-        present_sets = {shot.scene_set for shot in self.shots}
+        counts = Counter(shot.scene_set for shot in self.shots)
+        overused = {name: cnt for name, cnt in counts.items() if cnt > 2}
+        if overused:
+            raise ValueError(
+                f"No single scene_set may appear more than twice; overused: {overused}"
+            )
+
         required_sets = {
             "DaylightTradingFloor3D",
             "SecretBackroomTerminal3D",
+            "NewspaperHeadline3D",
+            "EuropeNetworkMap3D",
             "GlobalMarketTicker3D",
             "ExecutiveBoardroom3D",
             "FederalCourtroom3D",
         }
-        missing_sets = sorted(required_sets - present_sets)
+        missing_sets = sorted(required_sets - set(counts.keys()))
         if missing_sets:
             raise ValueError(
-                f"V6 Storyboard must showcase all 5 distinct 3D sets; missing: {missing_sets}"
+                f"V7 Storyboard must showcase all 7 distinct 3D sets; missing: {missing_sets}"
             )
 
         return self

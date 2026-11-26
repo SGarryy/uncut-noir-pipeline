@@ -10,6 +10,8 @@ venv/
 # Pipeline Cache & Rendered Videos
 cache/
 final_*.mp4
+test_*.mp4
+bench_*.png
 *.wav
 *.mp3
 

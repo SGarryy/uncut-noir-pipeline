@@ -1,9 +1,18 @@
 export type SceneSet =
   | "DaylightTradingFloor3D"
   | "SecretBackroomTerminal3D"
+  | "NewspaperHeadline3D"
+  | "EuropeNetworkMap3D"
   | "GlobalMarketTicker3D"
   | "ExecutiveBoardroom3D"
   | "FederalCourtroom3D";
+
+export type CameraMove =
+  | "dolly_out"
+  | "lateral_truck"
+  | "orbital_arc"
+  | "crane_drop"
+  | "static_tripod";
 
 export type CharacterPose =
   | "typing"
@@ -11,13 +20,6 @@ export type CharacterPose =
   | "pointing"
   | "panicked_hands_on_head"
   | "defending";
-
-export type CameraPreset =
-  | "establish_wide"
-  | "hero_low_angle"
-  | "ots_focus"
-  | "reaction_closeup"
-  | "dramatic_push";
 
 export type SpeakerName = "narrator" | "character_a";
 
@@ -29,7 +31,7 @@ export interface Shot {
   narration: string;
   scene_set: SceneSet;
   character_pose: CharacterPose;
-  camera_preset: CameraPreset;
+  camera_move: CameraMove;
   hud_metric: string;
   sfx_cue: SfxCue;
   actual_duration_sec: number;

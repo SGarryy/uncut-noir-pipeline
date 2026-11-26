@@ -1,4 +1,4 @@
-"""Stage 5 (V6): Master final_v6_3d.mp4 with broadcast EQ/compression on AndrewMultilingual voiceover."""
+"""Stage 5 (V7): Master final_v7_3d.mp4 with broadcast EQ/compression on AndrewMultilingual voiceover."""
 
 import subprocess
 from pathlib import Path
@@ -20,7 +20,7 @@ from schema import Storyboard
 
 VOICE_FULL_PATH = AUDIO_CACHE_DIR / "voice_full.mp3"
 VISUAL_RAW_PATH = RAW_VIDEO_CACHE_DIR / "visual_raw.mp4"
-FINAL_OUTPUT_PATH = BASE_DIR / "final_v6_3d.mp4"
+FINAL_OUTPUT_PATH = BASE_DIR / "final_v7_3d.mp4"
 
 
 def _probe_duration(media_path: Path) -> float:

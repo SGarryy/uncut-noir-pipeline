@@ -42,27 +42,34 @@ ACRONYM_MAP: list[tuple[re.Pattern[str], str]] = [
 ]
 
 
-def _spoken_decimal(match: re.Match[str]) -> str:
+def _spoken_decimal(match: re.Match[str], unit: str = "dollars") -> str:
     whole, frac, scale = match.group(1), match.group(2), (match.group(3) or "").lower()
     whole_w = DIGIT_WORDS.get(whole, whole)
     frac_w = " ".join(DIGIT_WORDS.get(d, d) for d in frac)
     scale_map = {"b": "billion", "m": "million", "k": "thousand"}
     scale_w = scale_map.get(scale, scale)
     if scale_w:
-        return f"{whole_w} point {frac_w} {scale_w} dollars"
-    return f"{whole_w} point {frac_w} dollars"
+        return f"{whole_w} point {frac_w} {scale_w} {unit}"
+    return f"{whole_w} point {frac_w} {unit}"
 
 
 def normalize_for_tts(text: str, is_last: bool = False) -> str:
-    """Normalize currency, decimals, and acronyms for natural AndrewMultilingual speech."""
+    """Normalize currency (€/$), decimals, and acronyms for natural AndrewMultilingual speech."""
     cleaned = text.strip()
     cleaned = re.sub(
         r"\$(\d+)\.(\d+)\s*(billion|million|thousand|[bmk])?\b",
-        _spoken_decimal,
+        lambda m: _spoken_decimal(m, "dollars"),
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    cleaned = re.sub(
+        r"€(\d+)\.(\d+)\s*(billion|million|thousand|[bmk])?\b",
+        lambda m: _spoken_decimal(m, "euros"),
         cleaned,
         flags=re.IGNORECASE,
     )
     cleaned = re.sub(r"\$(\d+)\s*(billion|million|thousand)\b", r"\1 \2 dollars", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"€(\d+)\s*(billion|million|thousand)\b", r"\1 \2 euros", cleaned, flags=re.IGNORECASE)
     cleaned = cleaned.replace("%", " percent")
     for pattern, replacement in ACRONYM_MAP:
         cleaned = pattern.sub(replacement, cleaned)
@@ -325,7 +332,7 @@ async def generate_continuous_voice_and_subs() -> None:
             running_sum += dur
         shot.actual_duration_sec = dur
         print(
-            f"[02_voice_and_subs] Beat {shot.shot_id:02d} ({shot.scene_set} | {shot.camera_preset}): "
+            f"[02_voice_and_subs] Beat {shot.shot_id:02d} ({shot.scene_set} | {shot.camera_move}): "
             f"{start_s:.3f}s -> {end_s:.3f}s ({dur:.3f}s)"
         )
 

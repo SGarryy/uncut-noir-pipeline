@@ -1,144 +1,170 @@
 import React, { useMemo } from "react";
 import { useCurrentFrame } from "remotion";
-import type { CameraKeyframe, CameraPreset, CharacterPose } from "../types";
-import { CameraRig } from "./CameraRig";
+import type { CameraMove, CharacterPose } from "../types";
+import { CameraRig, type CameraRigTable } from "./CameraRig";
 import { Character3D } from "./Character3D";
+import { SKIN_TONES, createWoodFloorTexture } from "./materials";
 import {
-  createCitySkylineTexture,
-  createTradingScreenTexture,
-  createWoodFloorTexture,
-} from "./materials";
+  Beveled3DScreen,
+  ErgonomicChair,
+  GroundedWoodFloorAndTrim,
+  LatheCoffeeMug,
+  NightSkyline3D,
+  useDynamicCanvasTexture,
+} from "./RoomShared";
 
 interface SetProps {
   pose: CharacterPose;
-  cameraPreset: CameraPreset;
+  cameraMove: CameraMove;
 }
 
-function getCameraKeyframe(preset: CameraPreset): CameraKeyframe {
-  switch (preset) {
-    case "establish_wide":
-      return {
-        fromPos: [3.8, 2.35, 5.2],
-        toPos: [2.7, 2.15, 4.4],
-        fromTarget: [0, 1.15, -0.4],
-        toTarget: [0, 1.2, -0.2],
-        fov: 44,
-      };
-    case "hero_low_angle":
-      return {
-        fromPos: [-1.3, 1.1, 2.85],
-        toPos: [-1.0, 1.18, 2.45],
-        fromTarget: [0.05, 1.32, 0],
-        toTarget: [0, 1.38, 0],
-        fov: 40,
-      };
-    case "ots_focus":
-      return {
-        fromPos: [1.55, 1.82, 2.35],
-        toPos: [1.25, 1.72, 2.05],
-        fromTarget: [-2.8, 1.6, -2.5],
-        toTarget: [-3.2, 1.65, -2.6],
-        fov: 42,
-      };
-    case "reaction_closeup":
-      return {
-        fromPos: [0.68, 1.72, 2.75],
-        toPos: [0.42, 1.64, 2.35],
-        fromTarget: [-0.15, 1.25, 0.25],
-        toTarget: [-0.1, 1.28, 0.25],
-        fov: 42,
-      };
-    case "dramatic_push":
-    default:
-      return {
-        fromPos: [0.35, 1.62, 3.4],
-        toPos: [0.15, 1.52, 2.2],
-        fromTarget: [0, 1.35, 0],
-        toTarget: [0, 1.4, 0],
-        fov: 39,
-      };
-  }
+const CAMERA_RIGS: CameraRigTable = {
+  dolly_out: {
+    fromPos: [0.4, 1.55, 2.25],
+    toPos: [2.35, 1.88, 3.95],
+    fromTarget: [-0.2, 1.25, 0.0],
+    toTarget: [-0.45, 1.32, -0.35],
+    fov: 43,
+  },
+  lateral_truck: {
+    fromPos: [-1.45, 1.72, 3.25],
+    toPos: [2.25, 1.78, 3.35],
+    fromTarget: [-0.3, 1.3, -0.2],
+    toTarget: [-0.1, 1.35, -0.4],
+    fov: 44,
+  },
+  orbital_arc: {
+    fromPos: [2.95, 2.05, 3.65],
+    toPos: [0.65, 1.68, 2.85],
+    fromTarget: [-0.4, 1.3, -0.3],
+    toTarget: [-0.8, 1.35, -0.5],
+    fov: 44,
+  },
+  crane_drop: {
+    fromPos: [3.2, 2.95, 4.45],
+    toPos: [1.85, 1.68, 3.1],
+    fromTarget: [-0.2, 1.3, -0.4],
+    toTarget: [-0.25, 1.28, -0.2],
+    fov: 45,
+  },
+  static_tripod: {
+    fromPos: [1.65, 1.74, 3.15],
+    toPos: [1.58, 1.72, 3.1],
+    fromTarget: [-0.35, 1.32, -0.3],
+    toTarget: [-0.35, 1.32, -0.3],
+    fov: 43,
+  },
+};
+
+function drawBoardroomDisplay(ctx: CanvasRenderingContext2D, frame: number): void {
+  const W = 1024;
+  const H = 576;
+  ctx.fillStyle = "#100b14";
+  ctx.fillRect(0, 0, W, H);
+
+  ctx.strokeStyle = "#ef4444";
+  ctx.lineWidth = 6;
+  ctx.strokeRect(20, 20, W - 40, H - 40);
+
+  ctx.fillStyle = "#dc2626";
+  ctx.fillRect(20, 20, W - 40, 82);
+  ctx.fillStyle = "#ffffff";
+  ctx.font = "bold 34px monospace";
+  ctx.fillText("EMERGENCY BOARD MEETING // JAN 20, 2008", 48, 74);
+
+  ctx.fillStyle = "#f59e0b";
+  ctx.font = "bold 36px monospace";
+  ctx.fillText("UNAUTHORIZED EXPOSURE DETECTED:", 56, 178);
+
+  ctx.fillStyle = "#f8fafc";
+  ctx.font = "bold 76px monospace";
+  ctx.fillText("€49,900,000,000", 56, 278);
+
+  ctx.fillStyle = Math.floor(frame / 14) % 2 === 0 ? "#ef4444" : "#f59e0b";
+  ctx.font = "bold 34px monospace";
+  ctx.fillText("BOARD ORDER: IMMEDIATE LIQUIDATION", 56, 378);
+
+  ctx.fillStyle = "#cbd5e1";
+  ctx.font = "26px monospace";
+  ctx.fillText("SOCIÉTÉ GÉNÉRALE // LA DÉFENSE PARIS HQ", 56, 464);
 }
 
 export const ExecutiveBoardroom3D: React.FC<SetProps> = ({
   pose,
-  cameraPreset,
+  cameraMove,
 }) => {
   const frame = useCurrentFrame();
-  const stepBucket = Math.floor(frame / 16);
-
-  const floorTex = useMemo(
-    () => createWoodFloorTexture("#c9a279", "#9e754d", 6, 6),
+  const mahoganyTex = useMemo(
+    () => createWoodFloorTexture("#5e2e1b", "#3d1b0e", 3, 1),
     []
   );
-  const skylineTex = useMemo(
-    () => createCitySkylineTexture("#93c5fd", "#fde68a", "#475569", "#fef3c7"),
-    []
-  );
-  const marginTex = useMemo(
-    () => createTradingScreenTexture("margin_call", stepBucket),
-    [stepBucket]
-  );
-  const keyframe = useMemo(() => getCameraKeyframe(cameraPreset), [cameraPreset]);
+  const boardScreenTex = useDynamicCanvasTexture(1024, 576, drawBoardroomDisplay, frame);
+  const keyframe = CAMERA_RIGS[cameraMove];
 
   return (
     <>
-      <color attach="background" args={["#fef3c7"]} />
-      <fog attach="fog" args={["#fef3c7", 15, 36]} />
+      <color attach="background" args={["#0f172a"]} />
+      <fogExp2 attach="fog" args={["#0f172a", 0.022]} />
 
-      {/* Warm High-Floor Executive Daylight + Brass Chandelier */}
-      <ambientLight intensity={0.75} color="#fffbeb" />
-      <hemisphereLight args={["#fef3c7", "#a17c56", 0.95]} />
+      <ambientLight intensity={0.58} color="#fde68a" />
+      <hemisphereLight args={["#93c5fd", "#473220", 0.78]} />
       <directionalLight
-        position={[5, 8, 5]}
-        intensity={1.9}
+        position={[4.5, 8.0, 5.0]}
+        intensity={1.55}
         color="#fff7ed"
         castShadow
         shadow-mapSize={[1024, 1024]}
       />
-      <directionalLight position={[-4, 5, -3]} intensity={0.8} color="#bfdbfe" />
+      <pointLight position={[0, 3.2, 0.4]} intensity={3.2} color="#F59E0B" distance={8} />
+      <pointLight position={[-3.5, 2.2, -1.0]} intensity={2.2} color="#ef4444" distance={6} />
 
       <CameraRig keyframe={keyframe} />
 
-      {/* Parquet Wood Floor */}
-      <mesh rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
-        <planeGeometry args={[22, 22]} />
-        <meshStandardMaterial map={floorTex} roughness={0.45} />
-      </mesh>
+      <GroundedWoodFloorAndTrim
+        baseHex="#785235"
+        grainHex="#56361f"
+        wallTrimColor="#3b1d10"
+        backWallZ={-5.4}
+        aoCenters={[
+          [0, 0.85, 2.2, 0.9],
+          [0, -0.05, 0.45, 0.45],
+          [-1.45, 0.0, 0.45, 0.45],
+          [1.45, 0.0, 0.45, 0.45],
+        ]}
+      />
 
-      {/* Panoramic Skyline Glass Wall Behind */}
-      <mesh position={[0, 3.1, -5.8]}>
-        <planeGeometry args={[18, 6.4]} />
-        <meshBasicMaterial map={skylineTex} />
-      </mesh>
-      {[-5.5, -2.2, 2.2, 5.5].map((wx) => (
-        <mesh key={wx} position={[wx, 3.1, -5.45]} castShadow>
-          <boxGeometry args={[0.18, 6.4, 0.22]} />
-          <meshStandardMaterial color="#1e293b" metalness={0.4} />
+      {/* Floor-to-ceiling Glass Mullions + Night Paris Skyline */}
+      {[-5.2, -2.2, 0.8, 3.8].map((wx) => (
+        <mesh key={wx} position={[wx, 2.6, -5.4]} castShadow>
+          <boxGeometry args={[0.18, 5.4, 0.24]} />
+          <meshStandardMaterial color="#0f172a" metalness={0.45} />
         </mesh>
       ))}
-
-      {/* Left Wood-Paneled Wall with Crisis Projection Screen */}
-      <mesh position={[-5.6, 2.8, -0.5]} rotation={[0, Math.PI / 2, 0]} receiveShadow>
-        <planeGeometry args={[12, 5.8]} />
-        <meshStandardMaterial color="#5c3d28" roughness={0.65} />
+      <mesh position={[0, 0.3, -5.4]} receiveShadow>
+        <boxGeometry args={[18, 0.6, 0.28]} />
+        <meshStandardMaterial color="#1e293b" />
       </mesh>
-      <group position={[-5.45, 2.15, -1.8]} rotation={[0, Math.PI / 2, 0]}>
-        <mesh castShadow>
-          <boxGeometry args={[3.4, 2.1, 0.08]} />
-          <meshStandardMaterial color="#0f172a" />
-        </mesh>
-        <mesh position={[0, 0, 0.045]}>
-          <planeGeometry args={[3.15, 1.88]} />
-          <meshBasicMaterial map={marginTex} />
-        </mesh>
-      </group>
+      <NightSkyline3D />
+
+      {/* Left Wood-Paneled Wall + Wall-Mounted Emergency Board Display */}
+      <mesh position={[-4.6, 2.6, -0.5]} rotation={[0, Math.PI / 2, 0]} receiveShadow>
+        <planeGeometry args={[12, 5.4]} />
+        <meshStandardMaterial color="#3f2518" roughness={0.68} />
+      </mesh>
+      <Beveled3DScreen
+        texture={boardScreenTex}
+        width={3.1}
+        height={1.74}
+        position={[-4.45, 2.1, -1.6]}
+        rotation={[0, Math.PI / 2, 0]}
+        emissiveIntensity={0.9}
+      />
 
       {/* Overhead Brass Linear Chandelier */}
-      <group position={[0, 3.85, 0.6]}>
+      <group position={[0, 3.75, 0.6]}>
         <mesh>
           <boxGeometry args={[3.8, 0.08, 0.25]} />
-          <meshStandardMaterial color="#d97706" metalness={0.75} roughness={0.25} />
+          <meshStandardMaterial color="#d97706" metalness={0.78} roughness={0.25} />
         </mesh>
         {[-1.3, 0, 1.3].map((bx) => (
           <mesh key={bx} position={[bx, -0.1, 0]}>
@@ -148,62 +174,73 @@ export const ExecutiveBoardroom3D: React.FC<SetProps> = ({
         ))}
       </group>
 
-      {/* Long Polished Mahogany Conference Table (placed at waist height z=1.1 so foreground characters stay crisp) */}
-      <group position={[0, 0, 1.05]}>
+      {/* Long Polished Mahogany Boardroom Table */}
+      <group position={[0, 0, 0.95]}>
         <mesh position={[0, 0.74, 0]} castShadow receiveShadow>
-          <boxGeometry args={[4.4, 0.09, 1.3]} />
-          <meshStandardMaterial color="#6b341e" roughness={0.3} metalness={0.08} />
+          <boxGeometry args={[4.4, 0.09, 1.32]} />
+          <meshStandardMaterial map={mahoganyTex} roughness={0.32} metalness={0.08} />
         </mesh>
         {[-1.7, 1.7].map((px) => (
           <mesh key={px} position={[px, 0.37, 0]} castShadow>
             <boxGeometry args={[0.35, 0.74, 0.72]} />
-            <meshStandardMaterial color="#3f1e11" roughness={0.45} />
+            <meshStandardMaterial color="#3b1d10" roughness={0.48} />
           </mesh>
         ))}
-        {/* Legal Pads & Water Glasses */}
-        {[-1.3, 0, 1.3].map((nx) => (
+        {[-1.4, 0, 1.4].map((nx) => (
           <group key={nx} position={[nx, 0.8, -0.26]}>
             <mesh castShadow>
               <boxGeometry args={[0.28, 0.02, 0.36]} />
-              <meshStandardMaterial color="#fef08a" />
+              <meshStandardMaterial color="#fef08a" roughness={0.85} />
             </mesh>
-            <mesh position={[0.22, 0.06, 0.04]} castShadow>
-              <cylinderGeometry args={[0.04, 0.032, 0.12, 12]} />
-              <meshStandardMaterial color="#bae6fd" transparent opacity={0.85} />
-            </mesh>
+            <LatheCoffeeMug position={[0.25, -0.01, 0.05]} color="#e2e8f0" />
           </group>
         ))}
       </group>
 
-      {/* Hero Character Seated Center-Table */}
-      <Character3D
-        pose={pose}
-        position={[0, 0, 0.05]}
-        rotationY={0.12}
-        seated
-        suitColor="#1e293b"
-        tieColor="#dc2626"
-        hairColor="#2b1d19"
-      />
+      {/* 3 Ergonomic Leather Chairs */}
+      <ErgonomicChair position={[-1.45, 0, 0.0]} rotationY={0.28} />
+      <ErgonomicChair position={[0.0, 0, -0.05]} rotationY={0.08} />
+      <ErgonomicChair position={[1.45, 0, 0.0]} rotationY={-0.28} />
 
-      {/* Two Shocked/Gesturing Senior Bank Executives Flanking */}
+      {/* 3 Distinct Shocked Directors (Natural Warm Skin Tones, True Shocked Expressions) */}
       <Character3D
         pose="panicked_hands_on_head"
-        position={[-1.45, 0, 0.1]}
-        rotationY={0.34}
+        phaseOffset={0.1}
+        position={[-1.45, 0, 0.0]}
+        rotationY={0.28}
         seated
-        suitColor="#334155"
+        skinColor={SKIN_TONES.warm}
+        suitColor="#1e293b"
         tieColor="#0284c7"
         hairColor="#9ca3af"
+        hairStyle="slick_back"
+        expressionOverride="panicked"
+      />
+      <Character3D
+        pose={pose}
+        phaseOffset={0.85}
+        position={[0.0, 0, -0.05]}
+        rotationY={0.08}
+        seated
+        skinColor={SKIN_TONES.fair}
+        suitColor="#334155"
+        tieColor="#dc2626"
+        hairColor="#241914"
+        hairStyle="parted"
+        expressionOverride="shocked"
       />
       <Character3D
         pose="gesturing"
-        position={[1.45, 0, 0.1]}
-        rotationY={-0.34}
+        phaseOffset={1.6}
+        position={[1.45, 0, 0.0]}
+        rotationY={-0.28}
         seated
+        skinColor={SKIN_TONES.deep}
         suitColor="#1f2937"
-        tieColor="#475569"
-        hairColor="#6b7280"
+        tieColor="#f59e0b"
+        hairColor="#181210"
+        hairStyle="textured_crop"
+        expressionOverride="shocked"
       />
     </>
   );

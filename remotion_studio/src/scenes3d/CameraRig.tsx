@@ -1,10 +1,12 @@
-import React, { useEffect } from "react";
+import React from "react";
 import { useThree } from "@react-three/fiber";
 import { Easing, interpolate, useCurrentFrame, useVideoConfig } from "remotion";
 import * as THREE from "three";
-import type { CameraKeyframe } from "../types";
+import type { CameraKeyframe, CameraMove } from "../types";
 
-const CAMERA_EASE = Easing.bezier(0.22, 1, 0.36, 1);
+const CINEMA_EASE = Easing.bezier(0.22, 1, 0.36, 1);
+
+export type CameraRigTable = Record<CameraMove, CameraKeyframe>;
 
 interface CameraRigProps {
   keyframe: CameraKeyframe;
@@ -23,7 +25,7 @@ export const CameraRig: React.FC<CameraRigProps> = ({
   const t = interpolate(frame, [0, safeDur - 1], [0, 1], {
     extrapolateLeft: "clamp",
     extrapolateRight: "clamp",
-    easing: CAMERA_EASE,
+    easing: CINEMA_EASE,
   });
 
   const px = interpolate(t, [0, 1], [keyframe.fromPos[0], keyframe.toPos[0]]);
@@ -34,10 +36,9 @@ export const CameraRig: React.FC<CameraRigProps> = ({
   const ty = interpolate(t, [0, 1], [keyframe.fromTarget[1], keyframe.toTarget[1]]);
   const tz = interpolate(t, [0, 1], [keyframe.fromTarget[2], keyframe.toTarget[2]]);
 
-  const floatX = subtleHandheld ? Math.sin(frame / 17) * 0.035 : 0;
-  const floatY = subtleHandheld ? Math.cos(frame / 23) * 0.02 : 0;
+  const floatX = subtleHandheld ? Math.sin(frame * 0.055) * 0.022 : 0;
+  const floatY = subtleHandheld ? Math.cos(frame * 0.044) * 0.015 : 0;
 
-  // Synchronous per-frame camera transform update for deterministic Remotion rendering
   camera.position.set(px + floatX, py + floatY, pz);
   camera.lookAt(tx, ty, tz);
 
@@ -47,11 +48,6 @@ export const CameraRig: React.FC<CameraRigProps> = ({
       camera.updateProjectionMatrix();
     }
   }
-
-  useEffect(() => {
-    camera.position.set(px + floatX, py + floatY, pz);
-    camera.lookAt(tx, ty, tz);
-  }, [camera, px, py, pz, tx, ty, tz, floatX, floatY]);
 
   return null;
 };

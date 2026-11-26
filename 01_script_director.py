@@ -1,4 +1,4 @@
-"""Stage 1 (V6): Generate a tight 38-42s spoken documentary script across 5 distinct 3D sets."""
+"""Stage 1 (V7): Fact-grounded 12-14 beat investigative script across 7 cinema 3D sets."""
 
 import argparse
 import hashlib
@@ -12,23 +12,26 @@ from groq import Groq
 from config import GEMINI_API_KEY, GROQ_API_KEY, LATEST_STORYBOARD_PATH, SCRIPTS_CACHE_DIR
 from schema import Storyboard
 
-SYSTEM_PROMPT = """You are writing a high-CPM financial crime documentary short ("How One Rogue Trader Lost $7.2 Billion With a Fake Password") rendered inside 5 distinct, richly lit 3D documentary environments with articulated 3D cartoon characters.
+SYSTEM_PROMPT = """You are writing an investigative financial documentary short ("How Jérôme Kerviel Lost $7.2 Billion at Société Générale") rendered across 7 cinema-grade 3D sets.
 
-Output ONLY valid JSON matching the V6 Storyboard schema with these strict rules:
-1. Beat count: Generate 10 to 12 camera beats (total script ~85-100 words, ~38-42 seconds spoken).
-2. Spoken Delivery Style: Write strictly for spoken documentary voiceover—short punchy hooks, natural contractions ("wasn't", "didn't", "he'd", "couldn't"), varied sentence lengths, and strategic pauses (commas, em-dashes). NO stiff academic phrasing. Always set `speaker` to "narrator".
-3. 3D Environments (`scene_set`): Choose from:
-   - "DaylightTradingFloor3D" (bright sunlit Parisian bank trading floor with windows and desks)
-   - "SecretBackroomTerminal3D" (focused late-evening risk-desk corner with dual override monitors & binders)
-   - "GlobalMarketTicker3D" (financial command stage with giant 3D curved crash wall & global market bars)
-   - "ExecutiveBoardroom3D" (bright mahogany-and-glass executive suite with shocked directors & skyline)
-   - "FederalCourtroom3D" (warm wood-paneled courtroom with raised judge's bench, gavel, and defense table)
-   Consecutive beats MUST NOT use the same `scene_set`, and ALL 5 distinct sets MUST appear at least once across the 10-12 beats following the story arc cleanly!
-4. Character Acting (`character_pose`): Match the beat ("typing", "gesturing", "pointing", "panicked_hands_on_head", "defending").
-5. Camera Framing (`camera_preset`): Choose from "establish_wide", "hero_low_angle", "ots_focus", "reaction_closeup", "dramatic_push".
-6. `hud_metric`: Short 1-3 word callout only on key beats (e.g. "-$7.2 BILLION", "FAKE OVERRIDE"), else "".
-7. `sfx_cue`: Choose from "sub_drop", "whoosh", "pop", "shutter", "keystroke".
-8. Set `actual_duration_sec` to 0.0 on all beats.
+Output ONLY valid JSON matching the V7 Storyboard schema with these strict rules:
+1. Beat count: Generate 12 to 14 crisp investigative beats (total ~100-112 words, ~42-48 seconds spoken, ~3.4-3.8s per beat). Keep each beat punchy (7-10 words).
+2. Concrete Verified Facts: Mention Jérôme Kerviel, Société Générale in Paris, January 2008, €49.9 billion in hidden European index futures, forged/fake counterparty confirmation emails (e.g. Click Options) fooling internal compliance, and the €4.9 billion ($7.2 billion) emergency sell-off loss.
+3. Spoken Delivery Style: Natural spoken documentary cadence with contractions ("wasn't", "didn't", "he'd"), crisp hooks, and rhythmic pauses. Always set `speaker` to "narrator".
+4. All 7 3D Sets (`scene_set`):
+   - "DaylightTradingFloor3D" (Kerviel's triple-monitor Delta One desk & floor coworkers)
+   - "SecretBackroomTerminal3D" (compliance workstation, forged counterparty email screens, folders)
+   - "NewspaperHeadline3D" (spotlighted investigative desk with Le Monde & Financial Times front pages)
+   - "EuropeNetworkMap3D" (3D Western Europe war-room map showing €49.9B futures flows: Paris, Frankfurt, London)
+   - "GlobalMarketTicker3D" (elevated command floor with curved red crash bars & -$7.2B loss wall)
+   - "ExecutiveBoardroom3D" (glass-and-mahogany Jan 20, 2008 emergency board meeting over Paris skyline)
+   - "FederalCourtroom3D" (wood-paneled Parisian criminal courtroom with raised judge's bench & brass mics)
+   - Consecutive beats MUST NOT share `scene_set`, ALL 7 sets MUST appear, and NO set may appear more than twice!
+5. Varied Cinema Camera (`camera_move`): Choose from "dolly_out", "lateral_truck", "orbital_arc", "crane_drop", "static_tripod". Consecutive beats MUST NOT share `camera_move`.
+6. Character Acting (`character_pose`): Match beat ("typing", "gesturing", "pointing", "panicked_hands_on_head", "defending").
+7. `hud_metric`: Optional short reference label (kept empty `""` or brief tag; rendered in 3D props only).
+8. `sfx_cue`: Choose from "sub_drop", "whoosh", "pop", "shutter", "keystroke".
+9. Set `actual_duration_sec` to 0.0 on all beats.
 """
 
 GEMINI_MODELS = (
@@ -50,13 +53,58 @@ def _topic_hash(topic: str) -> str:
     return hashlib.sha256(topic.strip().encode("utf-8")).hexdigest()
 
 
-def _build_user_prompt(topic: str) -> str:
+def _research_facts_with_google_search(topic: str) -> str:
+    """Use Gemini Google Search Grounding to fetch verified case facts when available."""
+    fallback_facts = (
+        "Verified baseline facts: In January 2008 at Société Générale in Paris, Delta One trader "
+        "Jérôme Kerviel secretly built €49.9 billion in unauthorized European equity index futures "
+        "positions (Euro Stoxx 50, DAX, FTSE). He concealed net exposure using fictitious trades and "
+        "forged internal counterparty confirmation emails (such as Click Options) to fool compliance. "
+        "Executives uncovered the positions on January 18-20, 2008, and during an emergency three-day "
+        "liquidation on January 21-23, 2008, the bank realized a €4.9 billion ($7.2 billion) trading loss."
+    )
+    if not GEMINI_API_KEY:
+        return fallback_facts
+
+    client = genai.Client(
+        api_key=GEMINI_API_KEY,
+        http_options=types.HttpOptions(
+            timeout=30_000,
+            retry_options=types.HttpRetryOptions(attempts=1),
+        ),
+    )
+    for model_name in GEMINI_MODELS:
+        try:
+            print(f"[01_script_director] Google Search grounding via {model_name}...")
+            resp = client.models.generate_content(
+                model=model_name,
+                contents=(
+                    f"Verify the exact historical timeline, euro/dollar figures, fake counterparty emails, "
+                    f"and courtroom aftermath for: {topic}. Summarize in 5 concise factual bullets."
+                ),
+                config=types.GenerateContentConfig(
+                    tools=[{"google_search": {}}],
+                    temperature=0.2,
+                ),
+            )
+            if resp.text and len(resp.text.strip()) > 60:
+                print(f"[01_script_director] Grounded facts retrieved via {model_name}.")
+                return resp.text.strip()
+        except Exception as exc:
+            print(f"[01_script_director] Search grounding ({model_name}) error: {exc}")
+
+    return fallback_facts
+
+
+def _build_user_prompt(topic: str, grounded_facts: str) -> str:
     return (
-        f"Write a punchy 11-beat, ~40-second (~90 words total) spoken documentary script for:\n"
-        f"{topic.strip()}\n\n"
-        "Follow a gripping visual progression across all 5 sets: open on the sunlit trading floor, "
-        "cut to his secret backroom terminal override, escalate to the global market ticker crash, "
-        "cut to the panicked executive boardroom, and land the ironic closing beat in the courtroom."
+        f"Topic: {topic.strip()}\n\n"
+        f"Grounded Facts:\n{grounded_facts}\n\n"
+        "Write a tight, fast-paced 13-beat (~105 words total, ~44s spoken—7 to 9 words per beat) investigative script using all 7 "
+        "distinct 3D sets (each appearing 1-2 times, never consecutively) and alternating camera_move values. "
+        "Follow the chronological arc: Paris Delta One desk -> forged counterparty emails -> €49.9B European "
+        "futures buildup -> Jan 20, 2008 emergency boardroom discovery -> €4.9B ($7.2B) liquidation crash -> "
+        "global front-page headlines -> Parisian criminal courtroom."
     )
 
 
@@ -82,7 +130,7 @@ def _generate_with_gemini(prompt: str) -> Storyboard:
                     system_instruction=SYSTEM_PROMPT,
                     response_mime_type="application/json",
                     response_schema=Storyboard,
-                    temperature=0.7,
+                    temperature=0.65,
                 ),
             )
             if not response.text:
@@ -108,22 +156,21 @@ def _generate_with_groq(prompt: str) -> Storyboard:
                 "role": "system",
                 "content": (
                     f"{SYSTEM_PROMPT}\n\n"
-                    f"CRITICAL: The 'shots' array MUST contain 10 to 12 beats (~85-100 words total), "
-                    f"never repeat consecutive scene_set values, and include all 5 scene_set values. "
-                    f"Strictly conform to this JSON Schema:\n{schema_json}"
+                    f"CRITICAL: Return 12 to 14 beats covering all 7 scene_set values (max 2 each, no consecutive repeat) "
+                    f"and alternating camera_move values. Strictly conform to this JSON Schema:\n{schema_json}"
                 ),
             },
             {"role": "user", "content": prompt},
         ]
-        for attempt in range(1, 3):
+        for attempt in range(1, 4):
             try:
-                print(f"[01_script_director] Calling Groq ({model_name}, attempt {attempt}/2)...")
+                print(f"[01_script_director] Calling Groq ({model_name}, attempt {attempt}/3)...")
                 completion = client.chat.completions.create(
                     model=model_name,
                     messages=messages,
                     response_format={"type": "json_object"},
-                    temperature=0.65,
-                    max_tokens=4500,
+                    temperature=0.55,
+                    max_tokens=5000,
                 )
                 raw_content = completion.choices[0].message.content
                 if not raw_content:
@@ -135,13 +182,14 @@ def _generate_with_groq(prompt: str) -> Storyboard:
                 err_str = str(exc)
                 if "model_not_found" in err_str or "404" in err_str:
                     break
-                if attempt < 2:
+                if attempt < 3:
                     messages.append(
                         {
                             "role": "user",
                             "content": (
                                 f"Validation error:\n{exc}\n\n"
-                                "Fix immediately: return 10-12 beats (shot_id 1..N) using all 5 scene_set values with no consecutive duplicate scene_set."
+                                "Fix immediately: return 13 beats (shot_id 1..13), all 7 scene_set values used "
+                                "(each 1-2 times, never adjacent), and never repeat consecutive camera_move."
                             ),
                         }
                     )
@@ -150,20 +198,21 @@ def _generate_with_groq(prompt: str) -> Storyboard:
 
 
 def run_director(topic: str) -> Path:
-    """Generate or load cached V6 storyboard for the given topic."""
+    """Generate or load cached V7 storyboard for the given topic."""
     SCRIPTS_CACHE_DIR.mkdir(parents=True, exist_ok=True)
     topic_digest = _topic_hash(topic)
-    cached_path = SCRIPTS_CACHE_DIR / f"v6_{topic_digest}.json"
+    cached_path = SCRIPTS_CACHE_DIR / f"v7_{topic_digest}.json"
 
     if cached_path.exists() and cached_path.stat().st_size > 0:
-        print(f"[01_script_director] V6 cache hit: {cached_path}")
+        print(f"[01_script_director] V7 cache hit: {cached_path}")
         storyboard = Storyboard.model_validate_json(cached_path.read_text(encoding="utf-8"))
         LATEST_STORYBOARD_PATH.write_text(
             storyboard.model_dump_json(indent=2), encoding="utf-8"
         )
         return cached_path
 
-    prompt = _build_user_prompt(topic)
+    grounded_facts = _research_facts_with_google_search(topic)
+    prompt = _build_user_prompt(topic, grounded_facts)
     try:
         storyboard = _generate_with_gemini(prompt)
     except Exception as exc:
@@ -175,7 +224,7 @@ def run_director(topic: str) -> Path:
     LATEST_STORYBOARD_PATH.write_text(serialized, encoding="utf-8")
     word_count = sum(len(s.narration.split()) for s in storyboard.shots)
     print(
-        f"[01_script_director] Saved V6 storyboard ({len(storyboard.shots)} beats, {word_count} words) "
+        f"[01_script_director] Saved V7 storyboard ({len(storyboard.shots)} beats, {word_count} words) "
         f"to {cached_path} and {LATEST_STORYBOARD_PATH}"
     )
     return cached_path
@@ -183,7 +232,7 @@ def run_director(topic: str) -> Path:
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Generate a validated V6 10-12 beat 3D documentary storyboard JSON."
+        description="Generate a validated V7 12-14 beat fact-grounded 3D documentary storyboard JSON."
     )
     parser.add_argument("--topic", required=True, help="Documentary topic prompt.")
     args = parser.parse_args()

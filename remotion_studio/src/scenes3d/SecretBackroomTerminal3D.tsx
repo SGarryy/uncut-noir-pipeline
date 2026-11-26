@@ -1,119 +1,188 @@
 import React, { useMemo } from "react";
 import { useCurrentFrame } from "remotion";
-import type { CameraKeyframe, CameraPreset, CharacterPose } from "../types";
-import { CameraRig } from "./CameraRig";
+import type { CameraMove, CharacterPose } from "../types";
+import { CameraRig, type CameraRigTable } from "./CameraRig";
 import { Character3D } from "./Character3D";
-import { createTradingScreenTexture, createWoodFloorTexture } from "./materials";
+import { SKIN_TONES, createWoodFloorTexture } from "./materials";
+import {
+  Beveled3DScreen,
+  DeskLamp,
+  ErgonomicChair,
+  GroundedWoodFloorAndTrim,
+  LatheCoffeeMug,
+  useDynamicCanvasTexture,
+} from "./RoomShared";
 
 interface SetProps {
   pose: CharacterPose;
-  cameraPreset: CameraPreset;
+  cameraMove: CameraMove;
 }
 
-function getCameraKeyframe(preset: CameraPreset): CameraKeyframe {
-  switch (preset) {
-    case "establish_wide":
-      return {
-        fromPos: [-3.1, 2.2, 4.3],
-        toPos: [-2.2, 2.0, 3.6],
-        fromTarget: [0.2, 1.1, -0.3],
-        toTarget: [0.1, 1.15, -0.1],
-        fov: 42,
-      };
-    case "hero_low_angle":
-      return {
-        fromPos: [1.05, 0.95, 2.35],
-        toPos: [0.75, 1.06, 2.0],
-        fromTarget: [0, 1.25, 0],
-        toTarget: [0, 1.32, 0],
-        fov: 40,
-      };
-    case "ots_focus":
-      return {
-        fromPos: [-1.45, 1.78, -1.6],
-        toPos: [-1.15, 1.68, -1.35],
-        fromTarget: [0.35, 1.05, 0.65],
-        toTarget: [0.42, 1.02, 0.7],
-        fov: 46,
-      };
-    case "reaction_closeup":
-      return {
-        fromPos: [-0.45, 1.58, 1.9],
-        toPos: [-0.25, 1.54, 1.62],
-        fromTarget: [0, 1.45, 0.02],
-        toTarget: [0, 1.48, 0.02],
-        fov: 34,
-      };
-    case "dramatic_push":
-    default:
-      return {
-        fromPos: [0.35, 1.48, 2.95],
-        toPos: [0.15, 1.42, 1.95],
-        fromTarget: [0, 1.25, 0.05],
-        toTarget: [0, 1.32, 0.02],
-        fov: 38,
-      };
-  }
+const CAMERA_RIGS: CameraRigTable = {
+  dolly_out: {
+    fromPos: [0.3, 1.25, 0.45],
+    toPos: [1.55, 1.55, 2.25],
+    fromTarget: [0.0, 1.08, -0.78],
+    toTarget: [0.0, 1.12, -0.4],
+    fov: 40,
+  },
+  lateral_truck: {
+    fromPos: [-1.45, 1.56, 2.15],
+    toPos: [1.55, 1.58, 2.15],
+    fromTarget: [0.0, 1.15, -0.3],
+    toTarget: [0.2, 1.18, -0.35],
+    fov: 42,
+  },
+  orbital_arc: {
+    fromPos: [-1.65, 1.65, -1.65],
+    toPos: [-0.85, 1.58, -1.25],
+    fromTarget: [0.35, 1.08, 0.55],
+    toTarget: [0.42, 1.08, 0.6],
+    fov: 44,
+  },
+  crane_drop: {
+    fromPos: [2.1, 2.65, 2.85],
+    toPos: [1.25, 1.52, 2.1],
+    fromTarget: [0.0, 1.15, -0.3],
+    toTarget: [0.0, 1.18, -0.2],
+    fov: 42,
+  },
+  static_tripod: {
+    fromPos: [-1.25, 1.55, 2.25],
+    toPos: [-1.18, 1.55, 2.18],
+    fromTarget: [0.05, 1.18, -0.3],
+    toTarget: [0.05, 1.18, -0.3],
+    fov: 41,
+  },
+};
+
+function drawFakeEmailScreen(
+  ctx: CanvasRenderingContext2D,
+  frame: number,
+  variant: "email" | "confirm"
+): void {
+  const W = 1024;
+  const H = 576;
+  ctx.fillStyle = "#0b111e";
+  ctx.fillRect(0, 0, W, H);
+
+  ctx.fillStyle = "#1e293b";
+  ctx.fillRect(0, 0, W, 68);
+  ctx.fillStyle = variant === "email" ? "#f59e0b" : "#ef4444";
+  ctx.fillRect(0, 66, W, 4);
+
+  ctx.fillStyle = "#f8fafc";
+  ctx.font = "bold 26px monospace";
+  ctx.fillText(
+    variant === "email"
+      ? "INTERNAL COMPLIANCE // CONFIRMATION MAIL"
+      : "BACKOFFICE OVERRIDE // HEDGE LEDGER",
+    32,
+    43
+  );
+
+  ctx.strokeStyle = variant === "email" ? "#f59e0b" : "#ef4444";
+  ctx.lineWidth = 3;
+  ctx.strokeRect(32, 96, W - 64, 444);
+
+  ctx.fillStyle = "#94a3b8";
+  ctx.font = "22px monospace";
+  ctx.fillText("FROM:   confirmations@click-options-eu.net [FORGED]", 60, 148);
+  ctx.fillText("TO:     compliance-audit@socgen-paris.fr", 60, 188);
+
+  ctx.fillStyle = "#fbbf24";
+  ctx.font = "bold 28px monospace";
+  ctx.fillText("COUNTERPARTY: CLICK OPTIONS // HEDGED: €49.9B", 60, 250);
+
+  ctx.fillStyle = "#e2e8f0";
+  ctx.font = "23px monospace";
+  ctx.fillText("STATUS: MATCHED OFFSET TRADE #77419-A", 60, 310);
+  ctx.fillText("NET EXPOSURE REPORTED TO RISK DESK: €0.00", 60, 352);
+
+  const pulse = Math.floor(frame / 10) % 2 === 0;
+  ctx.fillStyle = pulse ? "#dc2626" : "#b45309";
+  ctx.fillRect(60, 412, 460, 64);
+  ctx.fillStyle = "#ffffff";
+  ctx.font = "bold 28px monospace";
+  ctx.fillText(
+    variant === "email" ? "FORGERY BYPASS: VERIFIED" : "AUDIT TRAIL OVERRIDDEN",
+    84,
+    453
+  );
 }
 
 export const SecretBackroomTerminal3D: React.FC<SetProps> = ({
   pose,
-  cameraPreset,
+  cameraMove,
 }) => {
   const frame = useCurrentFrame();
-  const stepBucket = Math.floor(frame / 14);
+  const stepBucket = Math.floor(frame / 12);
 
-  const floorTex = useMemo(
-    () => createWoodFloorTexture("#9a7b5c", "#74593e", 5, 5),
+  const deskTex = useMemo(
+    () => createWoodFloorTexture("#966943", "#6d4829", 2, 1),
     []
   );
-  const overrideTex = useMemo(
-    () => createTradingScreenTexture("fake_override", stepBucket),
-    [stepBucket]
+  const emailTex = useDynamicCanvasTexture(
+    1024,
+    576,
+    (ctx, f) => drawFakeEmailScreen(ctx, f, "email"),
+    frame
   );
-  const keyframe = useMemo(() => getCameraKeyframe(cameraPreset), [cameraPreset]);
+  const confirmTex = useDynamicCanvasTexture(
+    1024,
+    576,
+    (ctx, f) => drawFakeEmailScreen(ctx, f, "confirm"),
+    frame
+  );
+
+  const keyframe = CAMERA_RIGS[cameraMove];
 
   return (
     <>
-      <color attach="background" args={["#334155"]} />
-      <fog attach="fog" args={["#334155", 10, 26]} />
+      <color attach="background" args={["#141e2e"]} />
+      <fogExp2 attach="fog" args={["#141e2e", 0.026]} />
 
-      {/* Warm Practical Desk Lamp + Clear Slate-Blue Room Fill (zero murky void) */}
-      <ambientLight intensity={0.68} color="#e2e8f0" />
-      <hemisphereLight args={["#93c5fd", "#785a3c", 0.85]} />
+      <ambientLight intensity={0.55} color="#cbd5e1" />
+      <hemisphereLight args={["#60a5fa", "#334155", 0.72]} />
       <directionalLight
-        position={[-3.5, 6.2, 4.0]}
-        intensity={1.5}
-        color="#fde68a"
+        position={[-3.5, 6.2, 4.2]}
+        intensity={1.45}
+        color="#fef3c7"
         castShadow
         shadow-mapSize={[1024, 1024]}
       />
-      <pointLight position={[-1.0, 2.0, 0.8]} intensity={3.2} color="#fbbf24" distance={8} />
-      <pointLight position={[2.2, 2.1, -1.6]} intensity={2.2} color="#38bdf8" distance={7} />
+      <pointLight position={[-1.0, 1.5, -0.35]} intensity={3.8} color="#F59E0B" distance={7.5} castShadow />
+      <pointLight position={[2.2, 2.0, -2.5]} intensity={2.4} color="#38BDF8" distance={7} />
 
       <CameraRig keyframe={keyframe} />
 
-      {/* Wood Floor */}
-      <mesh rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
-        <planeGeometry args={[18, 18]} />
-        <meshStandardMaterial map={floorTex} roughness={0.65} />
+      <GroundedWoodFloorAndTrim
+        baseHex="#7b5d42"
+        grainHex="#5a402a"
+        wallTrimColor="#1e293b"
+        backWallZ={-4.1}
+        aoCenters={[
+          [0, -0.55, 1.4, 0.65],
+          [-0.15, 0.38, 0.45, 0.45],
+          [1.45, 0.1, 0.42, 0.42],
+        ]}
+      />
+
+      {/* Slate Compliance Room Walls */}
+      <mesh position={[0, 2.4, -4.1]} receiveShadow>
+        <planeGeometry args={[16, 5.2]} />
+        <meshStandardMaterial color="#24354a" roughness={0.86} />
+      </mesh>
+      <mesh position={[-5.2, 2.4, 0]} rotation={[0, Math.PI / 2, 0]} receiveShadow>
+        <planeGeometry args={[14, 5.2]} />
+        <meshStandardMaterial color="#1f2e40" roughness={0.86} />
       </mesh>
 
-      {/* Back & Side Slate-Blue Office Walls */}
-      <mesh position={[0, 2.6, -4.0]} receiveShadow>
-        <planeGeometry args={[14, 5.4]} />
-        <meshStandardMaterial color="#3b5169" roughness={0.85} />
-      </mesh>
-      <mesh position={[4.5, 2.6, 0]} rotation={[0, -Math.PI / 2, 0]} receiveShadow>
-        <planeGeometry args={[12, 5.4]} />
-        <meshStandardMaterial color="#314459" roughness={0.85} />
-      </mesh>
-
-      {/* Risk Control File Bookshelf with Colored Binders */}
-      <group position={[-2.4, 0, -3.45]}>
+      {/* Risk Control File Shelf */}
+      <group position={[-2.6, 0, -3.55]}>
         <mesh position={[0, 1.4, 0]} castShadow receiveShadow>
           <boxGeometry args={[2.1, 2.8, 0.48]} />
-          <meshStandardMaterial color="#785233" roughness={0.6} />
+          <meshStandardMaterial color="#684327" roughness={0.62} />
         </mesh>
         {[0.65, 1.35, 2.05].map((sy, rowIdx) => (
           <group key={sy} position={[0, sy, 0.06]}>
@@ -136,11 +205,11 @@ export const SecretBackroomTerminal3D: React.FC<SetProps> = ({
         ))}
       </group>
 
-      {/* Backroom Server Rack with Blinking Status LEDs */}
-      <group position={[2.4, 0, -3.2]}>
+      {/* Backroom Audit Server Rack */}
+      <group position={[2.4, 0, -3.35]}>
         <mesh position={[0, 1.45, 0]} castShadow receiveShadow>
           <boxGeometry args={[1.15, 2.9, 0.85]} />
-          <meshStandardMaterial color="#1e293b" metalness={0.4} roughness={0.5} />
+          <meshStandardMaterial color="#1e293b" metalness={0.45} roughness={0.5} />
         </mesh>
         {[0.55, 0.95, 1.35, 1.75, 2.15].map((ry, idx) => (
           <group key={ry} position={[0, ry, 0.44]}>
@@ -150,84 +219,92 @@ export const SecretBackroomTerminal3D: React.FC<SetProps> = ({
             </mesh>
             <mesh position={[-0.32, 0, 0.02]}>
               <sphereGeometry args={[0.028, 8, 8]} />
-              <meshBasicMaterial
-                color={(stepBucket + idx) % 2 === 0 ? "#22c55e" : "#f59e0b"}
-              />
+              <meshBasicMaterial color={(stepBucket + idx) % 2 === 0 ? "#22c55e" : "#f59e0b"} />
             </mesh>
             <mesh position={[-0.22, 0, 0.02]}>
               <sphereGeometry args={[0.028, 8, 8]} />
-              <meshBasicMaterial
-                color={(stepBucket + idx) % 3 === 0 ? "#ef4444" : "#38bdf8"}
-              />
+              <meshBasicMaterial color={(stepBucket + idx) % 3 === 0 ? "#ef4444" : "#38bdf8"} />
             </mesh>
           </group>
         ))}
       </group>
 
-      {/* Hero Desk & Glowing Override Terminals */}
-      <group position={[0, 0, 0.65]}>
+      {/* Hero Compliance Workstation */}
+      <group position={[0, 0, -0.58]}>
         <mesh position={[0, 0.74, 0]} castShadow receiveShadow>
-          <boxGeometry args={[2.35, 0.08, 0.94]} />
-          <meshStandardMaterial color="#92633c" roughness={0.45} />
+          <boxGeometry args={[2.6, 0.08, 0.98]} />
+          <meshStandardMaterial map={deskTex} roughness={0.52} />
         </mesh>
-        {[-1.04, 1.04].map((lx) => (
+        {[-1.14, 1.14].map((lx) => (
           <mesh key={lx} position={[lx, 0.37, 0]} castShadow>
-            <boxGeometry args={[0.08, 0.74, 0.78]} />
+            <boxGeometry args={[0.08, 0.74, 0.82]} />
             <meshStandardMaterial color="#1e293b" />
           </mesh>
         ))}
 
-        {/* Warm Architect Desk Lamp shifted slightly clear of monitor text */}
-        <group position={[-1.08, 0.78, -0.22]}>
-          <mesh position={[0, 0.03, 0]} castShadow>
-            <cylinderGeometry args={[0.11, 0.13, 0.05, 16]} />
-            <meshStandardMaterial color="#1f2937" metalness={0.5} />
-          </mesh>
-          <mesh position={[0.05, 0.28, 0]} rotation={[0, 0, -0.24]} castShadow>
-            <cylinderGeometry args={[0.02, 0.02, 0.52, 10]} />
-            <meshStandardMaterial color="#374151" metalness={0.6} />
-          </mesh>
-          <mesh position={[0.18, 0.52, 0.04]} rotation={[0.3, 0, -0.6]} castShadow>
-            <coneGeometry args={[0.13, 0.18, 16]} />
-            <meshStandardMaterial color="#f59e0b" roughness={0.4} />
-          </mesh>
-        </group>
+        <DeskLamp position={[-1.08, 0.78, -0.2]} />
 
-        {/* Dual Override Monitors with clear center gap */}
-        {[-0.65, 0.68].map((mx, idx) => (
-          <group
-            key={mx}
-            position={[mx, 1.0, 0.14]}
-            rotation={[0, idx === 0 ? -0.34 : 0.34, 0]}
+        {/* Dual Forged Counterparty Email 3D Monitors */}
+        <Beveled3DScreen
+          texture={emailTex}
+          width={0.86}
+          height={0.48}
+          position={[-0.48, 1.12, -0.18]}
+          rotation={[0, 0.22, 0]}
+          withStand
+        />
+        <Beveled3DScreen
+          texture={confirmTex}
+          width={0.86}
+          height={0.48}
+          position={[0.48, 1.12, -0.18]}
+          rotation={[0, -0.22, 0]}
+          withStand
+        />
+
+        {/* 3D Stack of Forged Counterparty Folders & Mug */}
+        {[0, 0.032, 0.064, 0.096].map((fy, idx) => (
+          <mesh
+            key={fy}
+            position={[0.85, 0.8 + fy, 0.2]}
+            rotation={[0, idx * 0.16 - 0.15, 0]}
+            castShadow
+            receiveShadow
           >
-            <mesh castShadow>
-              <boxGeometry args={[0.68, 0.42, 0.04]} />
-              <meshStandardMaterial color="#0f172a" />
-            </mesh>
-            <mesh position={[0, 0, -0.023]} rotation={[0, Math.PI, 0]}>
-              <planeGeometry args={[0.62, 0.36]} />
-              <meshBasicMaterial map={overrideTex} />
-            </mesh>
-          </group>
+            <boxGeometry args={[0.28, 0.026, 0.36]} />
+            <meshStandardMaterial color={idx % 2 === 0 ? "#fef3c7" : "#fca5a5"} roughness={0.86} />
+          </mesh>
         ))}
-
-        {/* Paperwork Folder Stack */}
-        <mesh position={[0.36, 0.8, -0.18]} rotation={[0, 0.22, 0]} castShadow>
-          <boxGeometry args={[0.26, 0.05, 0.34]} />
-          <meshStandardMaterial color="#fef3c7" roughness={0.7} />
-        </mesh>
+        <LatheCoffeeMug position={[-0.68, 0.78, 0.24]} color="#f59e0b" />
       </group>
 
-      {/* Hero Character leaning in / typing fake override */}
+      <ErgonomicChair position={[-0.15, 0, 0.38]} rotationY={Math.PI - 0.12} />
       <Character3D
         pose={pose}
-        position={[0, 0, 0.05]}
-        rotationY={-0.16}
+        benchmarkAction={pose === "typing" ? "frantic_typing" : undefined}
+        phaseOffset={0.15}
+        position={[-0.15, 0, 0.38]}
+        rotationY={Math.PI - 0.12}
         seated
+        skinColor={SKIN_TONES.fair}
         suitColor="#1e293b"
         tieColor="#f59e0b"
-        hairColor="#2b1d19"
-        expressionOverride={pose === "typing" ? "focused" : undefined}
+        hairColor="#241914"
+        hairStyle="swoop"
+      />
+
+      {/* Compliance Auditor inspecting forged folders */}
+      <Character3D
+        pose="pointing"
+        phaseOffset={0.95}
+        position={[1.55, 0, 0.05]}
+        rotationY={-0.72}
+        seated={false}
+        skinColor={SKIN_TONES.deep}
+        suitColor="#334155"
+        tieColor="#38bdf8"
+        hairColor="#181210"
+        hairStyle="textured_crop"
       />
     </>
   );
