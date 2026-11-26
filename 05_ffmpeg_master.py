@@ -1,4 +1,4 @@
-"""Stage 5: Master final_30s.mp4 with film grain, vignette, ASS subs, ducked drone, and SFX."""
+"""Stage 5 (V2): Master final_v2.mp4 with 12% film grain, vignette, ASS subs, ducked drone, and N-shot SFX."""
 
 import subprocess
 from pathlib import Path
@@ -20,7 +20,7 @@ from schema import Storyboard
 
 VOICE_FULL_PATH = AUDIO_CACHE_DIR / "voice_full.mp3"
 VISUAL_RAW_PATH = RAW_VIDEO_CACHE_DIR / "visual_raw.mp4"
-FINAL_OUTPUT_PATH = BASE_DIR / "final_30s.mp4"
+FINAL_OUTPUT_PATH = BASE_DIR / "final_v2.mp4"
 
 
 def _probe_duration(media_path: Path) -> float:
@@ -79,7 +79,7 @@ def _concat_voice_tracks(storyboard: Storyboard) -> float:
         raise RuntimeError(f"Failed concatenating voice tracks: {result.stderr.strip()}")
 
     duration = _probe_duration(VOICE_FULL_PATH)
-    print(f"[05_ffmpeg_master] Built {VOICE_FULL_PATH} ({duration:.3f}s)")
+    print(f"[05_ffmpeg_master] Built {VOICE_FULL_PATH} ({duration:.3f}s, {len(shot_mp3s)} shots)")
     return duration
 
 
@@ -89,7 +89,7 @@ def _escape_ass_filter_path(path: Path) -> str:
 
 
 def master_video() -> Path:
-    """Composite visuals, film grain, vignette, ASS subtitles, ducked drone, and timed SFX."""
+    """Composite visuals, 12% film grain, vignette, ASS subtitles, ducked drone, and timed SFX into final_v2.mp4."""
     if not LATEST_STORYBOARD_PATH.exists():
         raise FileNotFoundError(f"Missing storyboard: {LATEST_STORYBOARD_PATH}")
     if not VISUAL_RAW_PATH.exists() or VISUAL_RAW_PATH.stat().st_size == 0:
@@ -111,8 +111,6 @@ def master_video() -> Path:
         LATEST_STORYBOARD_PATH.read_text(encoding="utf-8")
     )
     voice_duration = _concat_voice_tracks(storyboard)
-    video_duration = _probe_duration(VISUAL_RAW_PATH)
-    target_duration = min(voice_duration, video_duration) if video_duration > 0 else voice_duration
 
     cmd: list[str] = [
         "ffmpeg",
@@ -158,7 +156,7 @@ def master_video() -> Path:
     video_chain = (
         f"[0:v]setpts=PTS-STARTPTS,fps={FPS},format=yuv420p,setsar=1[vbase];"
         f"[1:v]scale={WIDTH}:{HEIGHT},fps={FPS},format=yuv420p,setsar=1,setpts=PTS-STARTPTS[vgrain];"
-        f"[vbase][vgrain]blend=all_mode=overlay:all_opacity=0.14:shortest=1,"
+        f"[vbase][vgrain]blend=all_mode=overlay:all_opacity=0.12:shortest=1,"
         f"vignette=PI/4,ass='{ass_rel}'[vout]"
     )
 

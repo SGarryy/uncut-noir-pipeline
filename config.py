@@ -1,4 +1,4 @@
-"""Central configuration and environment loading for the Uncut Noir pipeline."""
+"""Central configuration and environment loading for the Uncut Society V2 pipeline."""
 
 import os
 from pathlib import Path
@@ -10,6 +10,7 @@ load_dotenv(BASE_DIR / ".env")
 GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "").strip()
 GROQ_API_KEY: str = os.getenv("GROQ_API_KEY", "").strip()
 NVIDIA_API_KEY: str = os.getenv("NVIDIA_API_KEY", "").strip()
+PEXELS_API_KEY: str = os.getenv("PEXELS_API_KEY", "").strip()
 
 WIDTH: int = 1920
 HEIGHT: int = 1080
@@ -19,6 +20,7 @@ CACHE_DIR = BASE_DIR / "cache"
 SCRIPTS_CACHE_DIR = CACHE_DIR / "scripts"
 AUDIO_CACHE_DIR = CACHE_DIR / "audio"
 IMAGES_CACHE_DIR = CACHE_DIR / "images"
+MEDIA_CACHE_DIR = CACHE_DIR / "media"
 RAW_VIDEO_CACHE_DIR = CACHE_DIR / "raw_video"
 
 ASSETS_DIR = BASE_DIR / "assets"

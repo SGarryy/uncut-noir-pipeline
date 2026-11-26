@@ -9,6 +9,7 @@ from config import (
     FPS,
     HEIGHT,
     IMAGES_CACHE_DIR,
+    MEDIA_CACHE_DIR,
     OVERLAYS_DIR,
     RAW_VIDEO_CACHE_DIR,
     SCRIPTS_CACHE_DIR,
@@ -18,11 +19,12 @@ from config import (
 
 
 def ensure_directories() -> None:
-    """Create the exact required cache and assets directory tree."""
+    """Create the required cache and assets directory tree."""
     for directory in (
         SCRIPTS_CACHE_DIR,
         AUDIO_CACHE_DIR,
         IMAGES_CACHE_DIR,
+        MEDIA_CACHE_DIR,
         RAW_VIDEO_CACHE_DIR,
         DRONES_DIR,
         SFX_DIR,
@@ -45,7 +47,7 @@ def _run_ffmpeg(args: list[str], output_path: Path) -> None:
 
 
 def generate_assets() -> None:
-    """Create placeholder drone, SFX WAVs, and film grain MP4 if missing or empty."""
+    """Create placeholder drone, SFX WAVs (including pop & shutter), and film grain MP4."""
     ensure_directories()
 
     drone_path = DRONES_DIR / "tension_bed.mp3"
@@ -56,13 +58,13 @@ def generate_assets() -> None:
                 "-f",
                 "lavfi",
                 "-i",
-                "sine=frequency=55:duration=45,lowpass=f=180,volume=0.35",
+                "sine=frequency=55:duration=60,lowpass=f=180,volume=0.35",
                 "-f",
                 "lavfi",
                 "-i",
-                "anoisesrc=color=brown:duration=45,lowpass=f=140,volume=0.2",
+                "anoisesrc=color=brown:duration=60,lowpass=f=140,volume=0.2",
                 "-filter_complex",
-                "[0:a][1:a]amix=inputs=2:duration=longest,afade=t=in:st=0:d=2,afade=t=out:st=43:d=2",
+                "[0:a][1:a]amix=inputs=2:duration=longest,afade=t=in:st=0:d=2,afade=t=out:st=58:d=2",
                 "-c:a",
                 "libmp3lame",
                 "-b:a",
@@ -87,6 +89,22 @@ def generate_assets() -> None:
             "anoisesrc=color=pink:duration=0.8",
             "-af",
             "bandpass=f=900:w=600,afade=t=in:st=0:d=0.25,afade=t=out:st=0.3:d=0.5,volume=0.7",
+        ],
+        SFX_DIR / "pop.wav": [
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=620:duration=0.16",
+            "-af",
+            "asetrate=44100*1.25,aresample=44100,afade=t=in:st=0:d=0.008,afade=t=out:st=0.03:d=0.13,volume=0.75",
+        ],
+        SFX_DIR / "shutter.wav": [
+            "-f",
+            "lavfi",
+            "-i",
+            "anoisesrc=color=white:duration=0.22",
+            "-af",
+            "bandpass=f=2400:w=1600,tremolo=f=16:d=0.95,afade=t=in:st=0:d=0.005,afade=t=out:st=0.08:d=0.14,volume=0.75",
         ],
         SFX_DIR / "paper_rustle.wav": [
             "-f",

@@ -1,84 +1,106 @@
-"""Strict Pydantic schema and validation rules for the documentary storyboard."""
+"""Strict Pydantic schema and validation rules for the V2 Uncut Society storyboard."""
 
-from typing import List, Literal
+from typing import List, Literal, Optional
 from pydantic import BaseModel, Field, model_validator
 
 TemplateName = Literal[
-    "HumanCutoutScene",
-    "ArchivalHighlightScene",
-    "MapRouteScene",
-    "CaseQuoteScene",
+    "RealClipScene",
+    "EvidenceFocusScene",
+    "EncryptedChatScene",
+    "LedgerTrailScene",
+    "Diorama3DScene",
 ]
 SpeakerName = Literal["narrator", "character_a"]
-CameraMotion = Literal["push_in", "pull_out", "tilt_left", "drift_right"]
-SfxCue = Literal["sub_drop", "whoosh", "paper_rustle", "glitch"]
+SfxCue = Literal["sub_drop", "whoosh", "pop", "shutter"]
+MediaType = Literal["video", "image", "none"]
+
+
+class ChatMessage(BaseModel):
+    """Single intercepted chat bubble for EncryptedChatScene."""
+
+    sender: str = Field(..., min_length=1)
+    text: str = Field(..., min_length=1)
+    incoming: bool
+
+
+class LedgerData(BaseModel):
+    """Network/ledger transfer arc metadata for LedgerTrailScene."""
+
+    from_label: str = Field(..., min_length=1)
+    to_label: str = Field(..., min_length=1)
+    metric_label: str = Field(..., min_length=1)
+    metric_value: str = Field(..., min_length=1)
 
 
 class Shot(BaseModel):
-    """Single documentary shot contract matching PRD Section 3."""
+    """Single V2 fast-cut documentary beat matching PRD_V2 Section 3."""
 
     shot_id: int = Field(..., ge=1, description="Sequential 1-based shot index.")
-    template: TemplateName = Field(
-        ...,
-        description="Visual template. Consecutive shots must not share the same template.",
-    )
-    speaker: SpeakerName = Field(
-        ...,
-        description="Voice role: 'narrator' for main narration or 'character_a' for micro-dialogue.",
-    )
+    speaker: SpeakerName
     narration: str = Field(
         ...,
         min_length=1,
-        description="10-16 words; punchy documentary tone or micro-dialogue line.",
+        description="1 short punchy sentence, 8-14 words.",
     )
-    visual_prompt: str = Field(
+    template: TemplateName
+    subject_noun: str = Field(
         ...,
         min_length=1,
-        description="Scene or character description without style suffix.",
+        description="Exact physical subject on screen.",
     )
-    highlight_phrase: str = Field(
-        ...,
-        min_length=1,
-        description="Exact 2-5 words from narration or document to highlight.",
-    )
-    map_from: str = Field(
+    yt_search_query: str = Field(
         default="",
-        description="Origin city name (only used for MapRouteScene, else empty string).",
+        description="Targeted query for real B-roll/news/agency footage.",
     )
-    map_to: str = Field(
+    photo_search_query: str = Field(
         default="",
-        description="Destination city name (only used for MapRouteScene, else empty string).",
+        description="Targeted query for Wikimedia Commons real evidence photo.",
     )
-    camera_motion: CameraMotion
+    diorama_prompt: str = Field(
+        default="",
+        description="Full-frame stylized 3D Blender Cycles diorama prompt, NO 2D anime.",
+    )
+    hud_badge: str = Field(
+        default="",
+        description="Short 2-4 word forensic tag, e.g. 'EXHIBIT A // ANOM DEVICE'.",
+    )
+    chat_messages: List[ChatMessage] = Field(default_factory=list)
+    ledger_data: Optional[LedgerData] = Field(default=None)
     sfx_cue: SfxCue
-    actual_duration_sec: float = Field(
-        default=0.0,
-        ge=0.0,
-        description="Exact spoken audio duration in seconds populated by 02_voice_and_subs.py.",
-    )
-    image_path: str = Field(
-        default="",
-        description="Generated visual asset path populated by 03_visual_factory.py.",
-    )
+    media_path: str = Field(default="")
+    media_type: MediaType = Field(default="none")
+    actual_duration_sec: float = Field(default=0.0, ge=0.0)
 
 
 class Storyboard(BaseModel):
-    """Root storyboard contract enforcing V1 MVP shot count and template pacing."""
+    """Root V2 storyboard enforcing 12-18 fast beats and template alternation."""
 
-    project_title: str = Field(..., min_length=1)
+    topic: str = Field(..., min_length=1)
+    title: str = Field(..., min_length=1)
+    style_angle: str = Field(..., min_length=1)
     shots: List[Shot]
 
     @model_validator(mode="after")
-    def validate_v1_mvp_rules(self) -> "Storyboard":
-        if len(self.shots) != 7:
-            raise ValueError(f"V1 MVP requires exactly 7 shots, got {len(self.shots)}.")
+    def validate_v2_rules(self) -> "Storyboard":
+        if not (12 <= len(self.shots) <= 18):
+            raise ValueError(
+                f"V2 pipeline requires 12 to 18 shots, got {len(self.shots)}."
+            )
 
-        for idx in range(1, len(self.shots)):
-            if self.shots[idx].template == self.shots[idx - 1].template:
+        for idx in range(len(self.shots)):
+            shot = self.shots[idx]
+            if idx > 0 and shot.template == self.shots[idx - 1].template:
                 raise ValueError(
                     f"Consecutive shots {self.shots[idx - 1].shot_id} and "
-                    f"{self.shots[idx].shot_id} cannot share template "
-                    f"'{self.shots[idx].template}'."
+                    f"{shot.shot_id} cannot share template '{shot.template}'."
+                )
+            if shot.template == "EncryptedChatScene" and not shot.chat_messages:
+                raise ValueError(
+                    f"Shot {shot.shot_id} uses EncryptedChatScene and requires non-empty chat_messages."
+                )
+            if shot.template == "LedgerTrailScene" and shot.ledger_data is None:
+                raise ValueError(
+                    f"Shot {shot.shot_id} uses LedgerTrailScene and requires ledger_data."
                 )
 
         return self

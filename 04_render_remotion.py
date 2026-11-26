@@ -1,4 +1,4 @@
-"""Stage 4: Stage cached visual assets into Remotion public/ and render visual_raw.mp4."""
+"""Stage 4 (V2): Stage cached media (.mp4/.png/.jpg) into Remotion public/ and render visual_raw.mp4."""
 
 import json
 import shutil
@@ -16,45 +16,31 @@ VISUAL_RAW_PATH = RAW_VIDEO_CACHE_DIR / "visual_raw.mp4"
 
 def _copy_asset(src_path: Path, dest_dir: Path) -> str:
     if not src_path.exists() or src_path.stat().st_size == 0:
-        raise FileNotFoundError(f"Referenced visual asset missing or empty: {src_path}")
+        raise FileNotFoundError(f"Referenced media asset missing or empty: {src_path}")
     dest_path = dest_dir / src_path.name
     shutil.copy2(src_path, dest_path)
     return f"assets/{src_path.name}"
 
 
 def stage_assets_and_props(storyboard: Storyboard) -> Path:
-    """Copy cached images into remotion_studio/public/assets/ and write props.json."""
+    """Copy referenced media files from cache/media/ into remotion_studio/public/assets/."""
     if REMOTION_PUBLIC_ASSETS_DIR.exists():
         shutil.rmtree(REMOTION_PUBLIC_ASSETS_DIR)
     REMOTION_PUBLIC_ASSETS_DIR.mkdir(parents=True, exist_ok=True)
 
     props_data = storyboard.model_dump()
     for shot in props_data["shots"]:
-        rel_path = (shot.get("image_path") or "").strip()
+        rel_path = (shot.get("media_path") or "").strip()
         if not rel_path:
             continue
 
         src_path = (BASE_DIR / rel_path).resolve()
-        staged_rel = _copy_asset(src_path, REMOTION_PUBLIC_ASSETS_DIR)
-        shot["image_path"] = staged_rel
-
-        # Stage companion _bg.png and _cutout.png variants if present
-        name = src_path.name
-        if name.endswith("_cutout.png"):
-            bg_src = src_path.with_name(name.replace("_cutout.png", "_bg.png"))
-            if bg_src.exists():
-                _copy_asset(bg_src, REMOTION_PUBLIC_ASSETS_DIR)
-        elif name.endswith(".png") and not name.endswith("_bg.png"):
-            stem = src_path.stem
-            for suffix in ("_cutout.png", "_bg.png"):
-                variant = src_path.with_name(f"{stem}{suffix}")
-                if variant.exists():
-                    _copy_asset(variant, REMOTION_PUBLIC_ASSETS_DIR)
+        shot["media_path"] = _copy_asset(src_path, REMOTION_PUBLIC_ASSETS_DIR)
 
     REMOTION_PROPS_PATH.write_text(
         json.dumps(props_data, indent=2), encoding="utf-8"
     )
-    print(f"[04_render_remotion] Staged assets and wrote {REMOTION_PROPS_PATH}")
+    print(f"[04_render_remotion] Staged {len(props_data['shots'])} shots and wrote {REMOTION_PROPS_PATH}")
     return REMOTION_PROPS_PATH
 
 

@@ -1,4 +1,4 @@
-"""Stage 1: Generate and cache a validated 7-shot documentary storyboard JSON."""
+"""Stage 1 (V2): Generate and cache a fast-cut 14-16 beat Uncut Society storyboard JSON."""
 
 import argparse
 import hashlib
@@ -12,20 +12,36 @@ from groq import Groq
 from config import GEMINI_API_KEY, GROQ_API_KEY, LATEST_STORYBOARD_PATH, SCRIPTS_CACHE_DIR
 from schema import Storyboard
 
-SYSTEM_PROMPT = """You are a documentary screenwriter and visual director for a dark archival & stylized-human true-crime/historical 30-second video ("Cold Ledger x Ziro History" fusion).
+SYSTEM_PROMPT = """You are the showrunner and director for the "Uncut Society" autonomous documentary engine, fusing the pacing and visual grammar of Cold Ledger, Fern, and Ziro History.
 
-Output ONLY valid JSON matching the Storyboard schema with these strict rules:
-1. Exactly 7 shots (shot_id 1 through 7).
-2. Consecutive shots MUST NOT use the same template (shots[i].template != shots[i-1].template).
-3. Allowed templates: "HumanCutoutScene", "ArchivalHighlightScene", "MapRouteScene", "CaseQuoteScene".
-4. Allowed speakers: "narrator" (main documentary voice) or "character_a" (short gritty quote / intercepted line).
-5. Each narration must be 10-16 words in a punchy, tense documentary tone.
-6. highlight_phrase must be an exact 2-5 word phrase from narration or document text to highlight.
-7. map_from and map_to must contain city names ONLY when template is "MapRouteScene", otherwise empty string "".
-8. Allowed camera_motion: "push_in", "pull_out", "tilt_left", "drift_right".
-9. Allowed sfx_cue: "sub_drop", "whoosh", "paper_rustle", "glitch".
-10. Set actual_duration_sec to 0.0 and image_path to "".
+Output ONLY valid JSON matching the V2 Storyboard schema with these strict rules:
+1. Shot count: Generate 14 to 16 fast, punchy documentary micro-beats (validation requires 12 to 18 shots; aim for 14-16).
+2. Narration: Each shot's narration MUST be 1 short punchy sentence (8-14 words, ~2.5 seconds spoken).
+3. Consecutive template rule: shots[i].template MUST NOT equal shots[i-1].template.
+4. Literal Visual-to-Noun Locking:
+   - RealClipScene: Use whenever narration mentions real events, agencies, press conferences, raids, or physical real-world footage. Provide a specific `yt_search_query` (e.g. "FBI Operation Trojan Shield ANOM press conference") AND a fallback `photo_search_query` and `diorama_prompt`.
+   - EvidenceFocusScene: Use when highlighting a specific real-world physical object, person, courthouse, or document. Provide a clean, encyclopedic `photo_search_query` suitable for Wikimedia Commons (e.g. "Google Pixel smartphone", "Federal Bureau of Investigation seal", "Handcuffs police").
+   - EncryptedChatScene: Use for intercepted criminal messages or covert dialogue. Populate `chat_messages` with 2-3 realistic short messages (`sender`, `text`, `incoming`), AND provide a dark cyber `diorama_prompt` for the 3D background plate.
+   - LedgerTrailScene: Use when explaining scale, message volume, money flow, or global network topology. Populate `ledger_data` (`from_label`, `to_label`, `metric_label`, `metric_value`) AND provide a dark server/map `diorama_prompt` for the 3D background plate.
+   - Diorama3DScene: Use for behind-the-scenes reconstructions, clandestine meetings, or technical setups. Provide a rich full-frame 3D Blender Cycles `diorama_prompt` (NO 2D anime, NO flat backgrounds).
+5. `hud_badge`: Every shot MUST include a crisp 2-4 word forensic tag (e.g., "EXHIBIT A // ANOM PHONE", "INTERCEPT // 2021").
+6. `sfx_cue`: Choose from "sub_drop", "whoosh", "pop", "shutter" (use "pop" for EncryptedChatScene, "shutter" for EvidenceFocusScene).
+7. Leave `media_path` as "", `media_type` as "none", and `actual_duration_sec` as 0.0.
 """
+
+GEMINI_MODELS = (
+    "gemini-2.5-flash",
+    "gemini-3.8-flash",
+    "gemini-3.6-flash",
+    "gemini-3.5-flash",
+    "gemini-3.5-flash-lite",
+)
+GROQ_MODELS = (
+    "llama-3.3-70b-versatile",
+    "qwen/qwen3.8-27b",
+    "openai/gpt-oss-120b",
+    "openai/gpt-oss-20b",
+)
 
 
 def _topic_hash(topic: str) -> str:
@@ -34,31 +50,25 @@ def _topic_hash(topic: str) -> str:
 
 def _build_user_prompt(topic: str) -> str:
     return (
-        f"Create a gripping 7-shot, ~30-second documentary storyboard about:\n"
+        f"Create a fast-cut 14-16 beat V2 documentary storyboard (~40 seconds total) about:\n"
         f"{topic.strip()}\n\n"
-        "Ensure high narrative momentum from hook to twist to payoff, and strictly "
-        "alternate templates so no two consecutive shots share the same template."
+        "Use a balanced mix of RealClipScene, EvidenceFocusScene, EncryptedChatScene, "
+        "LedgerTrailScene, and Diorama3DScene. Lock every shot's visual directly to its "
+        "subject_noun, alternate templates on every cut, and keep narration tight (8-14 words per beat)."
     )
-
-
-GEMINI_MODELS = (
-    "gemini-2.5-flash",
-    "gemini-3.8-flash",
-    "gemini-3.6-flash",
-    "gemini-3.5-flash",
-)
-GROQ_MODELS = (
-    "llama-3.3-70b-versatile",
-    "openai/gpt-oss-120b",
-    "qwen/qwen3.8-27b",
-)
 
 
 def _generate_with_gemini(prompt: str) -> Storyboard:
     if not GEMINI_API_KEY:
         raise RuntimeError("GEMINI_API_KEY is not configured.")
 
-    client = genai.Client(api_key=GEMINI_API_KEY)
+    client = genai.Client(
+        api_key=GEMINI_API_KEY,
+        http_options=types.HttpOptions(
+            timeout=45_000,
+            retry_options=types.HttpRetryOptions(attempts=1),
+        ),
+    )
     last_exc: Exception | None = None
     for model_name in GEMINI_MODELS:
         try:
@@ -91,42 +101,60 @@ def _generate_with_groq(prompt: str) -> Storyboard:
     client = Groq(api_key=GROQ_API_KEY)
     last_exc: Exception | None = None
     for model_name in GROQ_MODELS:
-        try:
-            print(f"[01_script_director] Calling Groq ({model_name})...")
-            completion = client.chat.completions.create(
-                model=model_name,
-                messages=[
-                    {
-                        "role": "system",
-                        "content": (
-                            f"{SYSTEM_PROMPT}\n\n"
-                            f"Strictly conform to this JSON Schema:\n{schema_json}"
-                        ),
-                    },
-                    {"role": "user", "content": prompt},
-                ],
-                response_format={"type": "json_object"},
-                temperature=0.7,
-            )
-            raw_content = completion.choices[0].message.content
-            if not raw_content:
-                raise RuntimeError(f"Groq ({model_name}) returned an empty response.")
-            return Storyboard.model_validate_json(raw_content)
-        except Exception as exc:
-            last_exc = exc
-            print(f"[01_script_director] Groq ({model_name}) error: {exc}")
+        messages = [
+            {
+                "role": "system",
+                "content": (
+                    f"{SYSTEM_PROMPT}\n\n"
+                    f"CRITICAL: The 'shots' array MUST contain 14 to 16 objects (shot_id 1..14/15/16). "
+                    f"Strictly conform to this JSON Schema:\n{schema_json}"
+                ),
+            },
+            {"role": "user", "content": prompt},
+        ]
+        for attempt in range(1, 3):
+            try:
+                print(f"[01_script_director] Calling Groq ({model_name}, attempt {attempt}/2)...")
+                completion = client.chat.completions.create(
+                    model=model_name,
+                    messages=messages,
+                    response_format={"type": "json_object"},
+                    temperature=0.65,
+                    max_tokens=6000,
+                )
+                raw_content = completion.choices[0].message.content
+                if not raw_content:
+                    raise RuntimeError(f"Groq ({model_name}) returned an empty response.")
+                return Storyboard.model_validate_json(raw_content)
+            except Exception as exc:
+                last_exc = exc
+                print(f"[01_script_director] Groq ({model_name}) error: {exc}")
+                err_str = str(exc)
+                if "model_not_found" in err_str or "404" in err_str:
+                    break
+                if attempt < 2:
+                    messages.append(
+                        {
+                            "role": "user",
+                            "content": (
+                                f"Your previous JSON failed Pydantic validation:\n{exc}\n\n"
+                                "Fix this immediately: output a single JSON object with EXACTLY 14 shots "
+                                "(shot_id 1 through 14) and ensure no two consecutive shots share the same template."
+                            ),
+                        }
+                    )
 
     raise RuntimeError(f"All Groq models failed: {last_exc}")
 
 
 def run_director(topic: str) -> Path:
-    """Generate or load cached storyboard for the given topic."""
+    """Generate or load cached V2 storyboard for the given topic."""
     SCRIPTS_CACHE_DIR.mkdir(parents=True, exist_ok=True)
     topic_digest = _topic_hash(topic)
-    cached_path = SCRIPTS_CACHE_DIR / f"{topic_digest}.json"
+    cached_path = SCRIPTS_CACHE_DIR / f"v2_{topic_digest}.json"
 
     if cached_path.exists() and cached_path.stat().st_size > 0:
-        print(f"[01_script_director] Cache hit: {cached_path}")
+        print(f"[01_script_director] V2 cache hit: {cached_path}")
         storyboard = Storyboard.model_validate_json(cached_path.read_text(encoding="utf-8"))
         LATEST_STORYBOARD_PATH.write_text(
             storyboard.model_dump_json(indent=2), encoding="utf-8"
@@ -143,13 +171,16 @@ def run_director(topic: str) -> Path:
     serialized = storyboard.model_dump_json(indent=2)
     cached_path.write_text(serialized, encoding="utf-8")
     LATEST_STORYBOARD_PATH.write_text(serialized, encoding="utf-8")
-    print(f"[01_script_director] Saved storyboard to {cached_path} and {LATEST_STORYBOARD_PATH}")
+    print(
+        f"[01_script_director] Saved V2 storyboard ({len(storyboard.shots)} shots) "
+        f"to {cached_path} and {LATEST_STORYBOARD_PATH}"
+    )
     return cached_path
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Generate a validated 7-shot documentary storyboard JSON."
+        description="Generate a validated V2 14-16 beat documentary storyboard JSON."
     )
     parser.add_argument(
         "--topic",

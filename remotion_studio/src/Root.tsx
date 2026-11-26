@@ -4,14 +4,14 @@ import defaultStoryboardJson from "../../cache/scripts/latest_storyboard.json";
 import { MainComposition } from "./MainComposition";
 import type { Storyboard } from "./types";
 
-const defaultStoryboard = defaultStoryboardJson as Storyboard;
+const defaultStoryboard = defaultStoryboardJson as unknown as Storyboard;
 
 export const RemotionRoot: React.FC = () => {
   const shots = defaultStoryboard.shots ?? [];
   const totalFrames = Math.max(
     1,
     shots.reduce(
-      (acc, shot) => acc + Math.ceil((shot.actual_duration_sec || 4.0) * 30),
+      (acc, shot) => acc + Math.ceil((shot.actual_duration_sec || 2.6) * 30),
       0
     )
   );
@@ -31,7 +31,7 @@ export const RemotionRoot: React.FC = () => {
         const durationInFrames = Math.max(
           1,
           shotList.reduce(
-            (acc, s) => acc + Math.ceil((s.actual_duration_sec || 4.0) * 30),
+            (acc, s) => acc + Math.ceil((s.actual_duration_sec || 2.6) * 30),
             0
           )
         );
