@@ -1,4 +1,4 @@
-"""Stage 2 (V4): Continuous single-file voiceover, tight WordBoundary clause alignment, and broadcast ASS subs."""
+"""Stage 2 (V5): Continuous en-US-AndrewMultilingualNeural narration + WordBoundary alignment & ASS subs."""
 
 import asyncio
 import hashlib
@@ -13,23 +13,57 @@ import edge_tts
 from config import AUDIO_CACHE_DIR, LATEST_STORYBOARD_PATH, MASTER_ASS_PATH
 from schema import Storyboard
 
-VOICE_NAME = "en-GB-RyanNeural"
-VOICE_RATE = "-4%"
+VOICE_NAME = "en-US-AndrewMultilingualNeural"
+VOICE_RATE = "-3%"
 VOICE_PITCH = "-2Hz"
-VOICE_CACHE_PREFIX = "v4_"
+VOICE_CACHE_PREFIX = "v5_"
 VOICE_FULL_PATH = AUDIO_CACHE_DIR / "voice_full.mp3"
+
+DIGIT_WORDS = {
+    "0": "zero",
+    "1": "one",
+    "2": "two",
+    "3": "three",
+    "4": "four",
+    "5": "five",
+    "6": "six",
+    "7": "seven",
+    "8": "eight",
+    "9": "nine",
+}
 
 ACRONYM_MAP: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"\bANOM\b"), "Anom"),
     (re.compile(r"\bFBI\b"), "F.B.I."),
     (re.compile(r"\bDEA\b"), "D.E.A."),
-    (re.compile(r"\bAFP\b"), "A.F.P."),
+    (re.compile(r"\bSEC\b"), "S.E.C."),
+    (re.compile(r"\bCEO\b"), "C.E.O."),
+    (re.compile(r"\bIT\b"), "I.T."),
 ]
 
 
+def _spoken_decimal(match: re.Match[str]) -> str:
+    whole, frac, scale = match.group(1), match.group(2), (match.group(3) or "").lower()
+    whole_w = DIGIT_WORDS.get(whole, whole)
+    frac_w = " ".join(DIGIT_WORDS.get(d, d) for d in frac)
+    scale_map = {"b": "billion", "m": "million", "k": "thousand"}
+    scale_w = scale_map.get(scale, scale)
+    if scale_w:
+        return f"{whole_w} point {frac_w} {scale_w} dollars"
+    return f"{whole_w} point {frac_w} dollars"
+
+
 def normalize_for_tts(text: str, is_last: bool = False) -> str:
-    """Normalize acronyms while preserving clause punctuation for smooth continuous cadence."""
+    """Normalize currency, decimals, and acronyms for natural AndrewMultilingual speech."""
     cleaned = text.strip()
+    cleaned = re.sub(
+        r"\$(\d+)\.(\d+)\s*(billion|million|thousand|[bmk])?\b",
+        _spoken_decimal,
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    cleaned = re.sub(r"\$(\d+)\s*(billion|million|thousand)\b", r"\1 \2 dollars", cleaned, flags=re.IGNORECASE)
+    cleaned = cleaned.replace("%", " percent")
     for pattern, replacement in ACRONYM_MAP:
         cleaned = pattern.sub(replacement, cleaned)
     if is_last and cleaned and cleaned[-1] not in ".!?":
@@ -142,7 +176,6 @@ def _align_clauses_to_boundaries(
     boundaries: list[dict],
     total_duration: float,
 ) -> list[tuple[float, float, list[dict]]]:
-    """Map WordBoundary events sequentially to every short clause with zero drift."""
     shot_word_groups: list[list[dict]] = []
     ev_idx = 0
     total_events = len(boundaries)
@@ -193,7 +226,7 @@ def _write_broadcast_ass(
     header = "\n".join(
         [
             "[Script Info]",
-            "Title: Uncut Society V4 Broadcast Subtitles",
+            "Title: Uncut Society V5 Broadcast Subtitles",
             "ScriptType: v4.00+",
             "PlayResX: 1920",
             "PlayResY: 1080",
@@ -246,7 +279,7 @@ def _write_broadcast_ass(
 
 
 async def generate_continuous_voice_and_subs() -> None:
-    """Synthesize continuous voice_full.mp3, align tight clauses via WordBoundary, and write master.ass."""
+    """Synthesize continuous voice_full.mp3 via AndrewMultilingual, align beats, and write master.ass."""
     if not LATEST_STORYBOARD_PATH.exists():
         raise FileNotFoundError(
             f"Storyboard not found at {LATEST_STORYBOARD_PATH}. Run 01_script_director.py first."
@@ -272,7 +305,7 @@ async def generate_continuous_voice_and_subs() -> None:
         boundaries = json.loads(cached_meta.read_text(encoding="utf-8"))
     else:
         print(
-            f"[02_voice_and_subs] Synthesizing continuous V4 narration ({len(storyboard.shots)} beats) "
+            f"[02_voice_and_subs] Synthesizing continuous V5 narration ({len(storyboard.shots)} beats) "
             f"via {VOICE_NAME}..."
         )
         boundaries = await _synthesize_continuous(full_paragraph, cached_mp3)
@@ -292,7 +325,7 @@ async def generate_continuous_voice_and_subs() -> None:
             running_sum += dur
         shot.actual_duration_sec = dur
         print(
-            f"[02_voice_and_subs] Shot {shot.shot_id:02d} ({shot.template}): "
+            f"[02_voice_and_subs] Beat {shot.shot_id:02d} ({shot.camera_angle}): "
             f"{start_s:.3f}s -> {end_s:.3f}s ({dur:.3f}s)"
         )
 

@@ -1,4 +1,4 @@
-"""Stage 5 (V4): Master final_v4.mp4 with continuous voice_full.mp3, ducked drone, SFX, 12% grain, and broadcast ASS subs."""
+"""Stage 5 (V5): Master final_v5_test.mp4 with broadcast EQ/compression on AndrewMultilingual voiceover."""
 
 import subprocess
 from pathlib import Path
@@ -20,7 +20,7 @@ from schema import Storyboard
 
 VOICE_FULL_PATH = AUDIO_CACHE_DIR / "voice_full.mp3"
 VISUAL_RAW_PATH = RAW_VIDEO_CACHE_DIR / "visual_raw.mp4"
-FINAL_OUTPUT_PATH = BASE_DIR / "final_v4.mp4"
+FINAL_OUTPUT_PATH = BASE_DIR / "final_v5_test.mp4"
 
 
 def _probe_duration(media_path: Path) -> float:
@@ -46,7 +46,7 @@ def _escape_ass_filter_path(path: Path) -> str:
 
 
 def master_video() -> Path:
-    """Composite visuals, 12% film grain, vignette, broadcast ASS subs, ducked drone, and timed SFX into final_v4.mp4."""
+    """Apply broadcast vocal EQ/compression, sidechain-ducked bed, SFX, and ASS subs into final_v5_test.mp4."""
     if not LATEST_STORYBOARD_PATH.exists():
         raise FileNotFoundError(f"Missing storyboard: {LATEST_STORYBOARD_PATH}")
     if not VISUAL_RAW_PATH.exists() or VISUAL_RAW_PATH.stat().st_size == 0:
@@ -107,7 +107,7 @@ def master_video() -> Path:
         label = f"sfx_{idx}"
         sfx_filter_parts.append(
             f"[{input_index}:a]aformat=sample_rates=44100:channel_layouts=stereo,"
-            f"adelay={delay_ms}:all=1,volume=0.68[{label}]"
+            f"adelay={delay_ms}:all=1,volume=0.55[{label}]"
         )
         sfx_labels.append(f"[{label}]")
         cursor_sec += shot.actual_duration_sec
@@ -117,12 +117,19 @@ def master_video() -> Path:
     video_chain = (
         f"[0:v]setpts=PTS-STARTPTS,fps={FPS},format=yuv420p,setsar=1[vbase];"
         f"[1:v]scale={WIDTH}:{HEIGHT},fps={FPS},format=yuv420p,setsar=1,setpts=PTS-STARTPTS[vgrain];"
-        f"[vbase][vgrain]blend=all_mode=overlay:all_opacity=0.12:shortest=1,"
-        f"vignette=PI/4,ass='{ass_rel}'[vout]"
+        f"[vbase][vgrain]blend=all_mode=overlay:all_opacity=0.06:shortest=1,"
+        f"vignette=PI/5,ass='{ass_rel}'[vout]"
+    )
+
+    vocal_chain = (
+        "highpass=f=80,"
+        "equalizer=f=220:t=q:w=1.2:g=2.5,"
+        "equalizer=f=3500:t=q:w=1.5:g=2.0,"
+        "acompressor=threshold=-18dB:ratio=2.5:attack=15:release=120"
     )
 
     audio_chain_parts = [
-        "[2:a]aformat=sample_rates=44100:channel_layouts=stereo,asplit=2[voice_main][voice_sc]",
+        f"[2:a]aformat=sample_rates=44100:channel_layouts=stereo,{vocal_chain},asplit=2[voice_main][voice_sc]",
         (
             f"[3:a]atrim=0:{voice_duration:.3f},asetpts=PTS-STARTPTS,"
             f"aformat=sample_rates=44100:channel_layouts=stereo,volume=-22dB[drone_att]"

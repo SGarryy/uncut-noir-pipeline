@@ -1,33 +1,24 @@
-# Uncut Society V4 — After Hour Theories × Cold Ledger Documentary Engine
+# Uncut Society V5 — High-CPM Financial Fraud 3D Documentary Prototype
 
-A deterministic, locally cached Python + Remotion + FFmpeg documentary pipeline using only `GEMINI_API_KEY`, `GROQ_API_KEY`, and `NVIDIA_API_KEY`—producing ~60s fast-cut (`~3.0s`/beat) 1080p documentaries (`final_v4.mp4`) with continuous voiceover, unified dark 3D UE5/Blender art direction, optional Image-to-Video / 2.5D parallax depth, and glassmorphic forensic HUDs.
+A deterministic Python + Remotion + Three.js (`@remotion/three`) + FFmpeg 3D documentary engine modeled on `mromidev/claude-animated-shorts`, with studio-mastered `en-US-AndrewMultilingualNeural` narration and zero external image scraping.
 
-## V4 Architecture
+## V5 Architecture
 
-- **Grounded Fast-Cut Director (`01_script_director.py`)**: Uses Gemini with Google Search Grounding (`tools=[{"google_search": {}}]`) and Groq failover to produce 16–22 short clause-level visual beats (6–10 words each) locked to a unified dark moody 3D UE5/Blender Cycles style bible (`v4_<sha256>.json`).
-- **Continuous Single-Pass Narration (`02_voice_and_subs.py`)**: Normalizes acronyms (`ANOM` -> `Anom`, `FBI` -> `F.B.I.`), synthesizes one uninterrupted `cache/audio/voice_full.mp3` via `edge-tts` (`en-GB-RyanNeural`), aligns every clause via `WordBoundary` timestamps with zero drift, and writes broadcast subtitles (`Arial`, `38px`, `MarginV=48`, `<= 42` chars/line) to `cache/audio/master.ass`.
-- **Consistent Visuals + I2V & Cache Pruner (`03_media_resolver.py` + `cleanup_cache.py`)**: Generates `1920x1080` 6%-cropped plates via NVIDIA NIM FLUX (`flux.1-dev` / `flux.1-schnell`) with Pollinations `flux` fallback, attempts bounded 35s Image-to-Video (`CogVideoX`) on `CinematicMotionScene` shots with seamless 2.5D parallax fallback, and prunes orphaned `cache/media/` and `cache/audio/` files automatically.
-- **Film-Grade Motion & Glassmorphic Templates (`remotion_studio/src/templates/`)**:
-  - `CinematicMotionScene.tsx`: Plays real `.mp4` I2V clips or multi-plane 2.5D parallax camera rig (`Easing.bezier(0.16, 1, 0.3, 1)` + differential bokeh/dust).
-  - `ForensicPhoneUIScene.tsx`: Dark glassmorphic smartphone bezel (`backdropFilter: blur(16px)`) with spring-animated `chat_messages`, timestamps, and typing dots.
-  - `LedgerNetworkScene.tsx`: Cold-Ledger SVG telemetry grid, crimson/cyan Bezier trajectory arcs, pulsing radar nodes, and `tabular-nums` counter.
-  - `EvidenceSpotlightScene.tsx`: Full-bleed dark plate with illuminated inspection spotlight frame, corner brackets, scanline sweep, and `hud_badge`.
+- **Spoken Documentary Script Director (`01_script_director.py`)**: Writes 10–12 fast 3.0–3.5s camera beats (~85–100 words total) with natural contractions and strategic pauses (`v5_<sha256>.json`).
+- **Studio-Grade Continuous Narration (`02_voice_and_subs.py` + `05_ffmpeg_master.py`)**:
+  - Normalizes currency/decimals/acronyms (`$7.2 billion` -> `seven point two billion dollars`) and synthesizes a single `cache/audio/voice_full.mp3` via `en-US-AndrewMultilingualNeural` (`rate="-3%"`, `pitch="-2Hz"`).
+  - Maps `WordBoundary` events to exact camera beats (`sum(actual_duration_sec) == total_audio_duration`) and generates broadcast `.ass` subtitles (`Arial`, `38px`, `MarginV=48`).
+  - `05_ffmpeg_master.py` applies broadcast vocal EQ & compression (`highpass=f=80,equalizer=f=220:t=q:w=1.2:g=2.5,equalizer=f=3500:t=q:w=1.5:g=2.0,acompressor=threshold=-18dB:ratio=2.5:attack=15:release=120`) before mixing with the sidechain-ducked bed and timed SFX into `final_v5_test.mp4`.
+- **Real 3D Trading Floor & Server Room (`TradingFloor3DWorld.tsx`)**:
+  - Full Three.js widescreen world (`1920x1080`, `30fps`): reflective slate floor, window wall with glowing night skyline, multi-desk terminal clusters, animated market/override/margin-call monitors, blinking server racks, giant red `-$7.20 BILLION` wall board, 3-point + alarm lighting, `<fogExp2>`, and an expressive 2.5D stylized trader character (`traderSprite.ts`) reacting across beats with 5 dynamic camera angles.
 
-## Running the V4 Pipeline
+## Running V5
 
 ```bash
-# 1. Generate & validate 16-22 beat V4 storyboard
-python 01_script_director.py --topic "How the FBI secretly ran the cartel's favorite encrypted phone app ANOM"
-
-# 2. Synthesize continuous voice_full.mp3 + WordBoundary alignment + master.ass
+python setup_assets.py
+python 01_script_director.py --topic "How One Rogue Trader Lost $7.2 Billion With a Fake Password"
 python 02_voice_and_subs.py
-
-# 3. Generate 1080p locked-style plates (+ optional I2V) & prune orphaned cache
-python 03_media_resolver.py
-
-# 4. Stage assets and render cache/raw_video/visual_raw.mp4
 python 04_render_remotion.py
-
-# 5. Master final_v4.mp4 (12% film grain, vignette, burned master.ass, ducked drone & SFX)
 python 05_ffmpeg_master.py
+python cleanup_cache.py
 ```

@@ -1,95 +1,72 @@
-"""Strict Pydantic schema and validation rules for the V4 After Hour Theories x Cold Ledger pipeline."""
+"""Strict Pydantic schema and validation rules for V5 3D Financial Fraud Documentary."""
 
-from typing import List, Literal, Optional
+from typing import List, Literal
 from pydantic import BaseModel, Field, model_validator
 
-TemplateName = Literal[
-    "CinematicMotionScene",
-    "ForensicPhoneUIScene",
-    "LedgerNetworkScene",
-    "EvidenceSpotlightScene",
+CameraAngle = Literal[
+    "wide_establishing",
+    "ots_terminal",
+    "closeup_reaction",
+    "low_angle_racks",
+    "whip_loss_counter",
+]
+CharacterAction = Literal[
+    "idle_typing",
+    "frantic_keystrokes",
+    "shocked_lean_back",
+    "panicked_head_grab",
+]
+ScreenState = Literal[
+    "normal_ticker",
+    "fake_password",
+    "margin_call",
+    "loss_counter",
 ]
 SpeakerName = Literal["narrator", "character_a"]
-SfxCue = Literal["sub_drop", "whoosh", "pop", "shutter"]
-MediaType = Literal["video", "image", "none"]
-
-
-class ChatMessage(BaseModel):
-    """Single intercepted chat bubble for ForensicPhoneUIScene."""
-
-    sender: str = Field(..., min_length=1)
-    text: str = Field(..., min_length=1)
-    incoming: bool
-    timestamp: str = Field(default="02:14 UTC")
-
-
-class LedgerData(BaseModel):
-    """Telemetry connection metadata for LedgerNetworkScene."""
-
-    from_label: str = Field(..., min_length=1)
-    to_label: str = Field(..., min_length=1)
-    metric_label: str = Field(..., min_length=1)
-    metric_value: str = Field(..., min_length=1)
+SfxCue = Literal["sub_drop", "whoosh", "pop", "shutter", "keystroke"]
 
 
 class Shot(BaseModel):
-    """Single V4 fast-cut (~3.0s) clause-level documentary beat."""
+    """Single 3.0-3.5s camera beat inside the 3D Trading Floor & Server Room world."""
 
-    shot_id: int = Field(..., ge=1, description="Sequential 1-based shot index.")
-    speaker: SpeakerName
+    shot_id: int = Field(..., ge=1)
+    speaker: SpeakerName = Field(default="narrator")
     narration: str = Field(
         ...,
         min_length=1,
-        description="1 short clause-level beat (6-10 words) flowing seamlessly into the next shot.",
+        description="Short spoken documentary clause (7-11 words) using natural contractions.",
     )
-    template: TemplateName
-    subject_noun: str = Field(..., min_length=1)
-    diorama_prompt: str = Field(
-        ...,
-        min_length=1,
-        description="Detailed visual scene prompt adhering to the locked V4 dark 3D documentary style.",
-    )
-    hud_badge: str = Field(
+    camera_angle: CameraAngle
+    character_action: CharacterAction
+    screen_state: ScreenState
+    hud_metric: str = Field(
         default="",
-        description="Concise 2-4 word forensic tag, e.g. 'EXHIBIT A // ANOM'.",
+        description="Optional short visual callout badge (e.g. '-$7.2B EXPOSURE').",
     )
-    chat_messages: List[ChatMessage] = Field(default_factory=list)
-    ledger_data: Optional[LedgerData] = Field(default=None)
     sfx_cue: SfxCue
-    media_path: str = Field(default="")
-    media_type: MediaType = Field(default="none")
     actual_duration_sec: float = Field(default=0.0, ge=0.0)
 
 
 class Storyboard(BaseModel):
-    """Root V4 storyboard enforcing 16-22 fast beats and template alternation."""
+    """Root V5 storyboard enforcing 10-12 fast camera beats and alternating camera angles."""
 
     topic: str = Field(..., min_length=1)
     title: str = Field(..., min_length=1)
-    style_angle: str = Field(..., min_length=1)
     shots: List[Shot]
 
     @model_validator(mode="after")
-    def validate_v4_rules(self) -> "Storyboard":
-        if not (16 <= len(self.shots) <= 22):
+    def validate_v5_rules(self) -> "Storyboard":
+        if not (10 <= len(self.shots) <= 12):
             raise ValueError(
-                f"V4 pipeline requires 16 to 22 shots, got {len(self.shots)}."
+                f"V5 prototype requires 10 to 12 beats, got {len(self.shots)}."
             )
 
-        for idx in range(len(self.shots)):
-            shot = self.shots[idx]
-            if idx > 0 and shot.template == self.shots[idx - 1].template:
+        for idx in range(1, len(self.shots)):
+            if self.shots[idx].camera_angle == self.shots[idx - 1].camera_angle:
                 raise ValueError(
-                    f"Consecutive shots {self.shots[idx - 1].shot_id} and "
-                    f"{shot.shot_id} cannot share template '{shot.template}'."
-                )
-            if shot.template == "ForensicPhoneUIScene" and not shot.chat_messages:
-                raise ValueError(
-                    f"Shot {shot.shot_id} uses ForensicPhoneUIScene and requires non-empty chat_messages."
-                )
-            if shot.template == "LedgerNetworkScene" and shot.ledger_data is None:
-                raise ValueError(
-                    f"Shot {shot.shot_id} uses LedgerNetworkScene and requires ledger_data."
+                    f"Consecutive beats {self.shots[idx - 1].shot_id} and "
+                    f"{self.shots[idx].shot_id} cannot repeat camera_angle "
+                    f"'{self.shots[idx].camera_angle}'."
                 )
 
         return self

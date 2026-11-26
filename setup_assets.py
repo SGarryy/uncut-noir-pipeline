@@ -106,6 +106,14 @@ def generate_assets() -> None:
             "-af",
             "bandpass=f=2400:w=1600,tremolo=f=16:d=0.95,afade=t=in:st=0:d=0.005,afade=t=out:st=0.08:d=0.14,volume=0.75",
         ],
+        SFX_DIR / "keystroke.wav": [
+            "-f",
+            "lavfi",
+            "-i",
+            "anoisesrc=color=white:duration=0.28",
+            "-af",
+            "bandpass=f=2800:w=1400,tremolo=f=22:d=0.95,afade=t=in:st=0:d=0.005,afade=t=out:st=0.12:d=0.16,volume=0.65",
+        ],
         SFX_DIR / "paper_rustle.wav": [
             "-f",
             "lavfi",

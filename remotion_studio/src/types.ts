@@ -1,48 +1,40 @@
-export type TemplateName =
-  | "CinematicMotionScene"
-  | "ForensicPhoneUIScene"
-  | "LedgerNetworkScene"
-  | "EvidenceSpotlightScene";
+export type CameraAngle =
+  | "wide_establishing"
+  | "ots_terminal"
+  | "closeup_reaction"
+  | "low_angle_racks"
+  | "whip_loss_counter";
+
+export type CharacterAction =
+  | "idle_typing"
+  | "frantic_keystrokes"
+  | "shocked_lean_back"
+  | "panicked_head_grab";
+
+export type ScreenState =
+  | "normal_ticker"
+  | "fake_password"
+  | "margin_call"
+  | "loss_counter";
 
 export type SpeakerName = "narrator" | "character_a";
 
-export type SfxCue = "sub_drop" | "whoosh" | "pop" | "shutter";
-
-export type MediaType = "video" | "image" | "none";
-
-export interface ChatMessage {
-  sender: string;
-  text: string;
-  incoming: boolean;
-  timestamp?: string;
-}
-
-export interface LedgerData {
-  from_label: string;
-  to_label: string;
-  metric_label: string;
-  metric_value: string;
-}
+export type SfxCue = "sub_drop" | "whoosh" | "pop" | "shutter" | "keystroke";
 
 export interface Shot {
   shot_id: number;
   speaker: SpeakerName;
   narration: string;
-  template: TemplateName;
-  subject_noun: string;
-  diorama_prompt: string;
-  hud_badge: string;
-  chat_messages: ChatMessage[];
-  ledger_data: LedgerData | null;
+  camera_angle: CameraAngle;
+  character_action: CharacterAction;
+  screen_state: ScreenState;
+  hud_metric: string;
   sfx_cue: SfxCue;
-  media_path: string;
-  media_type: MediaType;
   actual_duration_sec: number;
 }
 
 export interface Storyboard {
   topic: string;
   title: string;
-  style_angle: string;
   shots: Shot[];
 }

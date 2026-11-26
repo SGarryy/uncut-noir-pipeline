@@ -19,8 +19,9 @@ def prune_orphaned_cache() -> tuple[int, int]:
 
     keep_media: set[Path] = set()
     for shot in storyboard.shots:
-        if shot.media_path.strip():
-            keep_media.add((BASE_DIR / shot.media_path).resolve())
+        mp = getattr(shot, "media_path", "")
+        if isinstance(mp, str) and mp.strip():
+            keep_media.add((BASE_DIR / mp).resolve())
 
     voice_mod = import_module("02_voice_and_subs")
     _, full_paragraph = voice_mod.build_continuous_paragraph(storyboard)
