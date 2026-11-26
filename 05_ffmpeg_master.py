@@ -1,4 +1,4 @@
-"""Stage 5 (V2): Master final_v2.mp4 with 12% film grain, vignette, ASS subs, ducked drone, and N-shot SFX."""
+"""Stage 5 (V3): Master final_v3.mp4 using continuous voice_full.mp3, ducked drone, SFX, 12% grain, and broadcast ASS subs."""
 
 import subprocess
 from pathlib import Path
@@ -20,7 +20,7 @@ from schema import Storyboard
 
 VOICE_FULL_PATH = AUDIO_CACHE_DIR / "voice_full.mp3"
 VISUAL_RAW_PATH = RAW_VIDEO_CACHE_DIR / "visual_raw.mp4"
-FINAL_OUTPUT_PATH = BASE_DIR / "final_v2.mp4"
+FINAL_OUTPUT_PATH = BASE_DIR / "final_v3.mp4"
 
 
 def _probe_duration(media_path: Path) -> float:
@@ -40,61 +40,22 @@ def _probe_duration(media_path: Path) -> float:
     return float(result.stdout.strip())
 
 
-def _concat_voice_tracks(storyboard: Storyboard) -> float:
-    shot_mp3s: list[Path] = []
-    for shot in storyboard.shots:
-        mp3_path = AUDIO_CACHE_DIR / f"shot_{shot.shot_id:02d}.mp3"
-        if not mp3_path.exists() or mp3_path.stat().st_size == 0:
-            raise FileNotFoundError(
-                f"Missing shot audio {mp3_path}. Run 02_voice_and_subs.py first."
-            )
-        shot_mp3s.append(mp3_path)
-
-    cmd = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error"]
-    filter_inputs: list[str] = []
-    for idx, mp3 in enumerate(shot_mp3s):
-        cmd.extend(["-i", str(mp3)])
-        filter_inputs.append(f"[{idx}:a]aformat=sample_rates=44100:channel_layouts=stereo[a{idx}]")
-
-    concat_labels = "".join(f"[a{i}]" for i in range(len(shot_mp3s)))
-    filter_complex = (
-        ";".join(filter_inputs)
-        + f";{concat_labels}concat=n={len(shot_mp3s)}:v=0:a=1[vfull]"
-    )
-    cmd.extend(
-        [
-            "-filter_complex",
-            filter_complex,
-            "-map",
-            "[vfull]",
-            "-c:a",
-            "libmp3lame",
-            "-b:a",
-            "192k",
-            str(VOICE_FULL_PATH),
-        ]
-    )
-    result = subprocess.run(cmd, capture_output=True, text=True)
-    if result.returncode != 0 or not VOICE_FULL_PATH.exists():
-        raise RuntimeError(f"Failed concatenating voice tracks: {result.stderr.strip()}")
-
-    duration = _probe_duration(VOICE_FULL_PATH)
-    print(f"[05_ffmpeg_master] Built {VOICE_FULL_PATH} ({duration:.3f}s, {len(shot_mp3s)} shots)")
-    return duration
-
-
 def _escape_ass_filter_path(path: Path) -> str:
     rel = path.relative_to(BASE_DIR).as_posix()
     return rel.replace("\\", "/").replace(":", "\\:").replace("'", "\\'")
 
 
 def master_video() -> Path:
-    """Composite visuals, 12% film grain, vignette, ASS subtitles, ducked drone, and timed SFX into final_v2.mp4."""
+    """Composite visuals, 12% film grain, vignette, broadcast ASS subs, ducked drone, and timed SFX into final_v3.mp4."""
     if not LATEST_STORYBOARD_PATH.exists():
         raise FileNotFoundError(f"Missing storyboard: {LATEST_STORYBOARD_PATH}")
     if not VISUAL_RAW_PATH.exists() or VISUAL_RAW_PATH.stat().st_size == 0:
         raise FileNotFoundError(
             f"Missing raw video: {VISUAL_RAW_PATH}. Run 04_render_remotion.py first."
+        )
+    if not VOICE_FULL_PATH.exists() or VOICE_FULL_PATH.stat().st_size == 0:
+        raise FileNotFoundError(
+            f"Missing continuous voiceover: {VOICE_FULL_PATH}. Run 02_voice_and_subs.py first."
         )
     if not MASTER_ASS_PATH.exists():
         raise FileNotFoundError(
@@ -110,7 +71,7 @@ def master_video() -> Path:
     storyboard = Storyboard.model_validate_json(
         LATEST_STORYBOARD_PATH.read_text(encoding="utf-8")
     )
-    voice_duration = _concat_voice_tracks(storyboard)
+    voice_duration = _probe_duration(VOICE_FULL_PATH)
 
     cmd: list[str] = [
         "ffmpeg",
@@ -146,7 +107,7 @@ def master_video() -> Path:
         label = f"sfx_{idx}"
         sfx_filter_parts.append(
             f"[{input_index}:a]aformat=sample_rates=44100:channel_layouts=stereo,"
-            f"adelay={delay_ms}:all=1,volume=0.75[{label}]"
+            f"adelay={delay_ms}:all=1,volume=0.72[{label}]"
         )
         sfx_labels.append(f"[{label}]")
         cursor_sec += shot.actual_duration_sec

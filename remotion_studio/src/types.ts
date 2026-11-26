@@ -1,8 +1,8 @@
 export type TemplateName =
-  | "RealClipScene"
-  | "EvidenceFocusScene"
-  | "EncryptedChatScene"
-  | "LedgerTrailScene"
+  | "Cyber3DPhoneScene"
+  | "Network3DGlobeScene"
+  | "RealBrollScene"
+  | "HighResEvidenceScene"
   | "Diorama3DScene";
 
 export type SpeakerName = "narrator" | "character_a";

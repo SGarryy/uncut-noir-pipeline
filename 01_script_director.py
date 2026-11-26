@@ -1,4 +1,4 @@
-"""Stage 1 (V2): Generate and cache a fast-cut 14-16 beat Uncut Society storyboard JSON."""
+"""Stage 1 (V3): Generate and cache a 10-14 beat continuous broadcast documentary storyboard."""
 
 import argparse
 import hashlib
@@ -12,21 +12,21 @@ from groq import Groq
 from config import GEMINI_API_KEY, GROQ_API_KEY, LATEST_STORYBOARD_PATH, SCRIPTS_CACHE_DIR
 from schema import Storyboard
 
-SYSTEM_PROMPT = """You are the showrunner and director for the "Uncut Society" autonomous documentary engine, fusing the pacing and visual grammar of Cold Ledger, Fern, and Ziro History.
+SYSTEM_PROMPT = """You are the showrunner and director for the "Uncut Society" V3 Broadcast 3D Documentary Engine.
 
-Output ONLY valid JSON matching the V2 Storyboard schema with these strict rules:
-1. Shot count: Generate 14 to 16 fast, punchy documentary micro-beats (validation requires 12 to 18 shots; aim for 14-16).
-2. Narration: Each shot's narration MUST be 1 short punchy sentence (8-14 words, ~2.5 seconds spoken).
+Output ONLY valid JSON matching the V3 Storyboard schema with these strict rules:
+1. Shot count: Generate 11 to 13 smooth documentary beats (validation requires 10 to 14 shots) for a ~40-45 second continuous narration.
+2. Continuous Narration Flow: Write each shot's `narration` as 1 crisp, natural sentence (8-12 words) so that joining all shots forms ONE cohesive, flowing documentary script with zero abrupt gaps. Always set `speaker` to "narrator".
 3. Consecutive template rule: shots[i].template MUST NOT equal shots[i-1].template.
-4. Literal Visual-to-Noun Locking:
-   - RealClipScene: Use whenever narration mentions real events, agencies, press conferences, raids, or physical real-world footage. Provide a specific `yt_search_query` (e.g. "FBI Operation Trojan Shield ANOM press conference") AND a fallback `photo_search_query` and `diorama_prompt`.
-   - EvidenceFocusScene: Use when highlighting a specific real-world physical object, person, courthouse, or document. Provide a clean, encyclopedic `photo_search_query` suitable for Wikimedia Commons (e.g. "Google Pixel smartphone", "Federal Bureau of Investigation seal", "Handcuffs police").
-   - EncryptedChatScene: Use for intercepted criminal messages or covert dialogue. Populate `chat_messages` with 2-3 realistic short messages (`sender`, `text`, `incoming`), AND provide a dark cyber `diorama_prompt` for the 3D background plate.
-   - LedgerTrailScene: Use when explaining scale, message volume, money flow, or global network topology. Populate `ledger_data` (`from_label`, `to_label`, `metric_label`, `metric_value`) AND provide a dark server/map `diorama_prompt` for the 3D background plate.
-   - Diorama3DScene: Use for behind-the-scenes reconstructions, clandestine meetings, or technical setups. Provide a rich full-frame 3D Blender Cycles `diorama_prompt` (NO 2D anime, NO flat backgrounds).
-5. `hud_badge`: Every shot MUST include a crisp 2-4 word forensic tag (e.g., "EXHIBIT A // ANOM PHONE", "INTERCEPT // 2021").
-6. `sfx_cue`: Choose from "sub_drop", "whoosh", "pop", "shutter" (use "pop" for EncryptedChatScene, "shutter" for EvidenceFocusScene).
-7. Leave `media_path` as "", `media_type` as "none", and `actual_duration_sec` as 0.0.
+4. Allowed V3 Templates & Requirements:
+   - `RealBrollScene`: Real-world moody atmospheric B-roll (e.g., police lights at night, server room, city aerial, courthouse). Set `yt_search_query` to a concise 2-4 word clean Pexels stock query (e.g. "police lights night", "server room dark") AND provide a `diorama_prompt` fallback.
+   - `HighResEvidenceScene`: Sharp real-world public-domain photograph from Wikimedia Commons. Set `photo_search_query` to a clean encyclopedic noun (e.g. "Google Pixel smartphone", "Federal Bureau of Investigation", "Police handcuffs") AND provide a `diorama_prompt` fallback.
+   - `Cyber3DPhoneScene`: Real WebGL 3D metallic smartphone with floating encrypted chat cards. MUST populate `chat_messages` with 2-3 realistic short messages (`sender`, `text`, `incoming`).
+   - `Network3DGlobeScene`: Real WebGL 3D dark globe with crimson node beacons, 3D trajectory arcs, and telemetry counter. MUST populate `ledger_data` (`from_label`, `to_label`, `metric_label`, `metric_value`).
+   - `Diorama3DScene`: Full-bleed 1920x1080 stylized 3D Blender Cycles scene. MUST provide a rich `diorama_prompt` (NO 2D anime, NO text).
+5. `hud_badge`: Every shot MUST include a concise 2-4 word forensic tag (e.g. "EXHIBIT A // ANOM").
+6. `sfx_cue`: Choose from "sub_drop", "whoosh", "pop", "shutter".
+7. Set `media_path` to "", `media_type` to "none", and `actual_duration_sec` to 0.0.
 """
 
 GEMINI_MODELS = (
@@ -50,11 +50,12 @@ def _topic_hash(topic: str) -> str:
 
 def _build_user_prompt(topic: str) -> str:
     return (
-        f"Create a fast-cut 14-16 beat V2 documentary storyboard (~40 seconds total) about:\n"
+        f"Create a 12-shot continuous broadcast documentary storyboard (~40-45 seconds total) about:\n"
         f"{topic.strip()}\n\n"
-        "Use a balanced mix of RealClipScene, EvidenceFocusScene, EncryptedChatScene, "
-        "LedgerTrailScene, and Diorama3DScene. Lock every shot's visual directly to its "
-        "subject_noun, alternate templates on every cut, and keep narration tight (8-14 words per beat)."
+        "Include all 5 V3 templates across the 12 shots (`Cyber3DPhoneScene`, `Network3DGlobeScene`, "
+        "`RealBrollScene`, `HighResEvidenceScene`, `Diorama3DScene`), never repeat consecutive templates, "
+        "always populate `chat_messages` for `Cyber3DPhoneScene` and `ledger_data` for `Network3DGlobeScene`, "
+        "and make all 12 sentences flow seamlessly as one continuous documentary voiceover."
     )
 
 
@@ -106,7 +107,9 @@ def _generate_with_groq(prompt: str) -> Storyboard:
                 "role": "system",
                 "content": (
                     f"{SYSTEM_PROMPT}\n\n"
-                    f"CRITICAL: The 'shots' array MUST contain 14 to 16 objects (shot_id 1..14/15/16). "
+                    f"CRITICAL: The 'shots' array MUST contain 11 to 13 objects (shot_id 1..12). "
+                    f"Every Cyber3DPhoneScene MUST have non-empty chat_messages, and every "
+                    f"Network3DGlobeScene MUST have non-null ledger_data. "
                     f"Strictly conform to this JSON Schema:\n{schema_json}"
                 ),
             },
@@ -138,8 +141,9 @@ def _generate_with_groq(prompt: str) -> Storyboard:
                             "role": "user",
                             "content": (
                                 f"Your previous JSON failed Pydantic validation:\n{exc}\n\n"
-                                "Fix this immediately: output a single JSON object with EXACTLY 14 shots "
-                                "(shot_id 1 through 14) and ensure no two consecutive shots share the same template."
+                                "Fix this immediately: output a single JSON object with 12 shots "
+                                "(shot_id 1..12), alternating templates, non-empty chat_messages on "
+                                "Cyber3DPhoneScene, and non-null ledger_data on Network3DGlobeScene."
                             ),
                         }
                     )
@@ -148,13 +152,13 @@ def _generate_with_groq(prompt: str) -> Storyboard:
 
 
 def run_director(topic: str) -> Path:
-    """Generate or load cached V2 storyboard for the given topic."""
+    """Generate or load cached V3 storyboard for the given topic."""
     SCRIPTS_CACHE_DIR.mkdir(parents=True, exist_ok=True)
     topic_digest = _topic_hash(topic)
-    cached_path = SCRIPTS_CACHE_DIR / f"v2_{topic_digest}.json"
+    cached_path = SCRIPTS_CACHE_DIR / f"v3_{topic_digest}.json"
 
     if cached_path.exists() and cached_path.stat().st_size > 0:
-        print(f"[01_script_director] V2 cache hit: {cached_path}")
+        print(f"[01_script_director] V3 cache hit: {cached_path}")
         storyboard = Storyboard.model_validate_json(cached_path.read_text(encoding="utf-8"))
         LATEST_STORYBOARD_PATH.write_text(
             storyboard.model_dump_json(indent=2), encoding="utf-8"
@@ -172,7 +176,7 @@ def run_director(topic: str) -> Path:
     cached_path.write_text(serialized, encoding="utf-8")
     LATEST_STORYBOARD_PATH.write_text(serialized, encoding="utf-8")
     print(
-        f"[01_script_director] Saved V2 storyboard ({len(storyboard.shots)} shots) "
+        f"[01_script_director] Saved V3 storyboard ({len(storyboard.shots)} shots) "
         f"to {cached_path} and {LATEST_STORYBOARD_PATH}"
     )
     return cached_path
@@ -180,7 +184,7 @@ def run_director(topic: str) -> Path:
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Generate a validated V2 14-16 beat documentary storyboard JSON."
+        description="Generate a validated V3 10-14 beat documentary storyboard JSON."
     )
     parser.add_argument(
         "--topic",

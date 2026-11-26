@@ -1,4 +1,4 @@
-"""Stage 3 (V2): 4-tier autonomous media resolver (yt-dlp, Wikimedia, Pexels, FLUX/Pollinations)."""
+"""Stage 3 (V3): Watermark-free media resolver (Pexels >=1920p, Wikimedia >=1200px, FLUX/Pollinations) + cache prune."""
 
 import base64
 import hashlib
@@ -12,6 +12,7 @@ from urllib.parse import quote
 import requests
 from PIL import Image
 
+from cleanup_cache import prune_orphaned_cache
 from config import (
     BASE_DIR,
     FPS,
@@ -44,7 +45,7 @@ NVIDIA_FLUX_ENDPOINTS = (
 )
 
 WIKIMEDIA_HEADERS = {
-    "User-Agent": "UncutSocietyPipeline/2.0 (https://github.com/SGarryy/uncut-noir-pipeline)"
+    "User-Agent": "UncutSocietyPipeline/3.0 (https://github.com/SGarryy/uncut-noir-pipeline)"
 }
 
 _NVIDIA_TIMED_OUT = False
@@ -55,8 +56,10 @@ def _digest(payload: str) -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
-def _save_cropped_1080p_png(image_bytes: bytes, output_path: Path, apply_crop: bool = True) -> None:
-    """Save image bytes as 1920x1080 PNG, optionally applying 6% center-crop to strip watermarks."""
+def _save_cropped_1080p_png(
+    image_bytes: bytes, output_path: Path, apply_crop: bool = True
+) -> None:
+    """Save image bytes as full-bleed 1920x1080 PNG, optionally stripping 6% edge watermarks."""
     with Image.open(BytesIO(image_bytes)) as img:
         rgb = img.convert("RGB")
         w, h = rgb.size
@@ -97,7 +100,7 @@ def _probe_video_valid(video_path: Path) -> bool:
 
 
 def _normalize_video_1080p(raw_video: Path, output_path: Path) -> bool:
-    """Normalize downloaded clip to 1920x1080 30fps H.264 MP4 (muted, <=6s) for Remotion."""
+    """Normalize Pexels video to full-bleed 1920x1080 30fps H.264 MP4 (muted, <=7s)."""
     cmd = [
         "ffmpeg",
         "-y",
@@ -107,7 +110,7 @@ def _normalize_video_1080p(raw_video: Path, output_path: Path) -> bool:
         "-i",
         str(raw_video),
         "-t",
-        "6",
+        "7",
         "-vf",
         f"scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=increase,crop={WIDTH}:{HEIGHT},fps={FPS},setsar=1",
         "-c:v",
@@ -125,79 +128,29 @@ def _normalize_video_1080p(raw_video: Path, output_path: Path) -> bool:
     return res.returncode == 0 and _probe_video_valid(output_path)
 
 
-def _fetch_ytdlp_clip(query: str, dest_mp4: Path) -> bool:
-    if not query.strip():
-        return False
-
-    raw_stem = dest_mp4.with_name(f"{dest_mp4.stem}_raw")
-    for leftover in MEDIA_CACHE_DIR.glob(f"{raw_stem.name}*"):
-        leftover.unlink(missing_ok=True)
-
-    cmd = [
-        "yt-dlp",
-        f"ytsearch5:{query.strip()}",
-        "--match-filter",
-        "duration < 900",
-        "--download-sections",
-        "*00:15-00:21",
-        "-f",
-        "bestvideo[height<=1080][ext=mp4]/best[height<=1080][ext=mp4]",
-        "--max-downloads",
-        "1",
-        "--no-playlist",
-        "--quiet",
-        "--no-warnings",
-        "-o",
-        f"{raw_stem}.%(ext)s",
-    ]
-    print(f"[03_media_resolver] yt-dlp search: {query.strip()!r}")
-    try:
-        subprocess.run(cmd, capture_output=True, text=True, timeout=25)
-    except subprocess.TimeoutExpired:
-        print("[03_media_resolver] yt-dlp timed out at 25s; moving to fallback.")
-        for leftover in MEDIA_CACHE_DIR.glob(f"{raw_stem.name}*"):
-            leftover.unlink(missing_ok=True)
-        return False
-
-    candidates = [
-        p
-        for p in MEDIA_CACHE_DIR.glob(f"{raw_stem.name}*")
-        if p.is_file() and p.stat().st_size > 10_000 and not p.name.endswith(".part")
-    ]
-    if not candidates:
-        return False
-
-    raw_file = candidates[0]
-    ok = _normalize_video_1080p(raw_file, dest_mp4)
-    for leftover in MEDIA_CACHE_DIR.glob(f"{raw_stem.name}*"):
-        leftover.unlink(missing_ok=True)
-    if not ok:
-        dest_mp4.unlink(missing_ok=True)
-    return ok
-
-
 def _fetch_pexels_video(query: str, dest_mp4: Path) -> bool:
     if not PEXELS_API_KEY or not query.strip():
         return False
-    print(f"[03_media_resolver] Pexels video search: {query.strip()!r}")
+    print(f"[03_media_resolver] Pexels 1080p video search: {query.strip()!r}")
     try:
         resp = requests.get(
             "https://api.pexels.com/videos/search",
             headers={"Authorization": PEXELS_API_KEY},
-            params={"query": query.strip(), "orientation": "landscape", "per_page": 5},
+            params={"query": query.strip(), "orientation": "landscape", "per_page": 8},
             timeout=15,
         )
         if resp.status_code != 200:
             return False
-        videos = resp.json().get("videos", [])
-        for vid in videos:
+        for vid in resp.json().get("videos", []):
             files = sorted(
                 vid.get("video_files", []),
                 key=lambda f: f.get("width") or 0,
                 reverse=True,
             )
             for vf in files:
-                if vf.get("file_type") == "video/mp4" and (vf.get("width") or 0) >= 1280:
+                w = vf.get("width") or 0
+                h = vf.get("height") or 0
+                if vf.get("file_type") == "video/mp4" and w >= 1920 and w > h:
                     dl = requests.get(vf["link"], timeout=30)
                     if dl.status_code == 200 and dl.content:
                         tmp_raw = dest_mp4.with_name(f"{dest_mp4.stem}_pexels.mp4")
@@ -211,12 +164,13 @@ def _fetch_pexels_video(query: str, dest_mp4: Path) -> bool:
     return False
 
 
-def _fetch_wikimedia_photo(queries: list[str], dest_png: Path) -> bool:
+def _fetch_wikimedia_highres_photo(queries: list[str], dest_png: Path) -> bool:
+    """Fetch Wikimedia Commons photo ONLY if imageinfo width >= 1200px."""
     for query in queries:
         q = query.strip()
         if not q:
             continue
-        print(f"[03_media_resolver] Wikimedia Commons search: {q!r}")
+        print(f"[03_media_resolver] Wikimedia Commons (>=1200px) search: {q!r}")
         try:
             resp = requests.get(
                 "https://commons.wikimedia.org/w/api.php",
@@ -226,9 +180,9 @@ def _fetch_wikimedia_photo(queries: list[str], dest_png: Path) -> bool:
                     "generator": "search",
                     "gsrsearch": q,
                     "gsrnamespace": 6,
-                    "gsrlimit": 8,
+                    "gsrlimit": 10,
                     "prop": "imageinfo",
-                    "iiprop": "url|mime",
+                    "iiprop": "url|mime|size",
                     "format": "json",
                 },
                 timeout=15,
@@ -243,18 +197,32 @@ def _fetch_wikimedia_photo(queries: list[str], dest_png: Path) -> bool:
                 info = info_list[0]
                 mime = (info.get("mime") or "").lower()
                 url = info.get("url") or ""
+                width = int(info.get("width") or 0)
+                height = int(info.get("height") or 0)
                 if mime not in ("image/jpeg", "image/png") or not url:
                     continue
-                img_resp = requests.get(url, headers=WIKIMEDIA_HEADERS, timeout=20)
-                if img_resp.status_code != 200 or len(img_resp.content) < 5_000:
+                if width < 1200 or height < 600:
+                    continue
+                img_resp = requests.get(url, headers=WIKIMEDIA_HEADERS, timeout=25)
+                if img_resp.status_code != 200 or len(img_resp.content) < 20_000:
                     continue
                 try:
                     with Image.open(BytesIO(img_resp.content)) as im:
-                        if im.width < 320 or im.height < 200:
+                        if im.width < 1200:
                             continue
                         rgb = im.convert("RGB")
-                        if rgb.width > WIDTH or rgb.height > HEIGHT:
-                            rgb.thumbnail((WIDTH, HEIGHT), Image.Resampling.LANCZOS)
+                        # Full-bleed 16:9 center crop/scale to 1920x1080
+                        target_ratio = WIDTH / HEIGHT
+                        cur_ratio = rgb.width / rgb.height
+                        if cur_ratio > target_ratio:
+                            new_w = int(rgb.height * target_ratio)
+                            left = (rgb.width - new_w) // 2
+                            rgb = rgb.crop((left, 0, left + new_w, rgb.height))
+                        elif cur_ratio < target_ratio:
+                            new_h = int(rgb.width / target_ratio)
+                            top = (rgb.height - new_h) // 2
+                            rgb = rgb.crop((0, top, rgb.width, top + new_h))
+                        rgb = rgb.resize((WIDTH, HEIGHT), Image.Resampling.LANCZOS)
                         rgb.save(dest_png, format="PNG")
                     return True
                 except Exception:
@@ -264,7 +232,7 @@ def _fetch_wikimedia_photo(queries: list[str], dest_png: Path) -> bool:
     return False
 
 
-def _fetch_pexels_photo(query: str, dest_png: Path) -> bool:
+def _fetch_pexels_highres_photo(query: str, dest_png: Path) -> bool:
     if not PEXELS_API_KEY or not query.strip():
         return False
     print(f"[03_media_resolver] Pexels photo search: {query.strip()!r}")
@@ -272,12 +240,14 @@ def _fetch_pexels_photo(query: str, dest_png: Path) -> bool:
         resp = requests.get(
             "https://api.pexels.com/v1/search",
             headers={"Authorization": PEXELS_API_KEY},
-            params={"query": query.strip(), "orientation": "landscape", "per_page": 5},
+            params={"query": query.strip(), "orientation": "landscape", "per_page": 6},
             timeout=15,
         )
         if resp.status_code != 200:
             return False
         for photo in resp.json().get("photos", []):
+            if (photo.get("width") or 0) < 1200:
+                continue
             src_url = (photo.get("src") or {}).get("large2x") or (photo.get("src") or {}).get("original")
             if not src_url:
                 continue
@@ -414,72 +384,74 @@ def _generate_3d_diorama_png(prompt_base: str, dest_png: Path, seed: int) -> Non
             img_bytes = _fetch_gemini_image(full_prompt)
 
     _save_cropped_1080p_png(img_bytes, dest_png, apply_crop=True)
-    print(f"[03_media_resolver] Saved 3D diorama PNG (6% cropped): {dest_png.name}")
+    print(f"[03_media_resolver] Saved 1080p 3D PNG (6% cropped): {dest_png.name}")
 
 
-def _resolve_shot_media(shot: Shot) -> tuple[Path, str]:
-    seed = 2000 + shot.shot_id
+def _resolve_shot_media(shot: Shot) -> tuple[str, str]:
+    seed = 3000 + shot.shot_id
     diorama_base = (
         shot.diorama_prompt.strip()
         or f"dark atmospheric 3D scene depicting {shot.subject_noun}, forensic thriller environment"
     )
 
-    if shot.template == "RealClipScene":
-        key = _digest(f"RealClipScene|{shot.yt_search_query}|{shot.photo_search_query}|{diorama_base}")
+    if shot.template in ("Cyber3DPhoneScene", "Network3DGlobeScene"):
+        # Pure WebGL ThreeCanvas scenes require zero scraped media
+        return "", "none"
+
+    if shot.template == "RealBrollScene":
+        query = shot.yt_search_query.strip() or shot.subject_noun
+        key = _digest(f"RealBrollScene|v3|{query}|{diorama_base}")
         mp4_path = MEDIA_CACHE_DIR / f"{key}.mp4"
         png_path = MEDIA_CACHE_DIR / f"{key}.png"
 
         if _probe_video_valid(mp4_path):
-            print(f"[03_media_resolver] Shot {shot.shot_id:02d} video cache hit: {mp4_path.name}")
-            return mp4_path, "video"
+            print(f"[03_media_resolver] Shot {shot.shot_id:02d} Pexels video cache hit: {mp4_path.name}")
+            return mp4_path.relative_to(BASE_DIR).as_posix(), "video"
         if png_path.exists() and png_path.stat().st_size > 0:
-            print(f"[03_media_resolver] Shot {shot.shot_id:02d} image fallback cache hit: {png_path.name}")
-            return png_path, "image"
+            print(f"[03_media_resolver] Shot {shot.shot_id:02d} B-roll 3D fallback cache hit: {png_path.name}")
+            return png_path.relative_to(BASE_DIR).as_posix(), "image"
 
-        yt_query = shot.yt_search_query.strip() or shot.subject_noun
-        if _fetch_ytdlp_clip(yt_query, mp4_path):
-            return mp4_path, "video"
-        if _fetch_pexels_video(yt_query, mp4_path):
-            return mp4_path, "video"
+        if _fetch_pexels_video(query, mp4_path):
+            return mp4_path.relative_to(BASE_DIR).as_posix(), "video"
 
-        print(f"[03_media_resolver] Shot {shot.shot_id:02d} RealClipScene falling back to 3D diorama...")
+        print(f"[03_media_resolver] Shot {shot.shot_id:02d} RealBrollScene generating clean 3D scene...")
         _generate_3d_diorama_png(diorama_base, png_path, seed)
-        return png_path, "image"
+        return png_path.relative_to(BASE_DIR).as_posix(), "image"
 
-    if shot.template == "EvidenceFocusScene":
-        key = _digest(f"EvidenceFocusScene|{shot.photo_search_query}|{shot.subject_noun}|{diorama_base}")
+    if shot.template == "HighResEvidenceScene":
+        key = _digest(f"HighResEvidenceScene|v3|{shot.photo_search_query}|{shot.subject_noun}|{diorama_base}")
         png_path = MEDIA_CACHE_DIR / f"{key}.png"
         if png_path.exists() and png_path.stat().st_size > 0:
-            print(f"[03_media_resolver] Shot {shot.shot_id:02d} evidence cache hit: {png_path.name}")
-            return png_path, "image"
+            print(f"[03_media_resolver] Shot {shot.shot_id:02d} high-res evidence cache hit: {png_path.name}")
+            return png_path.relative_to(BASE_DIR).as_posix(), "image"
 
         queries = [q for q in (shot.photo_search_query, shot.subject_noun) if q.strip()]
-        if _fetch_wikimedia_photo(queries, png_path):
-            return png_path, "image"
-        if _fetch_pexels_photo(shot.photo_search_query or shot.subject_noun, png_path):
-            return png_path, "image"
+        if _fetch_wikimedia_highres_photo(queries, png_path):
+            return png_path.relative_to(BASE_DIR).as_posix(), "image"
+        if _fetch_pexels_highres_photo(shot.photo_search_query or shot.subject_noun, png_path):
+            return png_path.relative_to(BASE_DIR).as_posix(), "image"
 
-        print(f"[03_media_resolver] Shot {shot.shot_id:02d} EvidenceFocusScene falling back to 3D photo...")
+        print(f"[03_media_resolver] Shot {shot.shot_id:02d} HighResEvidenceScene falling back to 1080p 3D forensic photo...")
         _generate_3d_diorama_png(
-            f"forensic evidence photograph of {shot.subject_noun}, {diorama_base}",
+            f"full-bleed forensic photograph of {shot.subject_noun}, {diorama_base}",
             png_path,
             seed,
         )
-        return png_path, "image"
+        return png_path.relative_to(BASE_DIR).as_posix(), "image"
 
-    # Diorama3DScene, EncryptedChatScene, LedgerTrailScene -> full-frame 3D background plate
-    key = _digest(f"{shot.template}|{diorama_base}")
+    # Diorama3DScene -> full-bleed 1920x1080 3D scene
+    key = _digest(f"Diorama3DScene|v3|{diorama_base}")
     png_path = MEDIA_CACHE_DIR / f"{key}.png"
     if png_path.exists() and png_path.stat().st_size > 0:
-        print(f"[03_media_resolver] Shot {shot.shot_id:02d} 3D plate cache hit: {png_path.name}")
-        return png_path, "image"
+        print(f"[03_media_resolver] Shot {shot.shot_id:02d} diorama cache hit: {png_path.name}")
+        return png_path.relative_to(BASE_DIR).as_posix(), "image"
 
     _generate_3d_diorama_png(diorama_base, png_path, seed)
-    return png_path, "image"
+    return png_path.relative_to(BASE_DIR).as_posix(), "image"
 
 
 def run_media_resolver() -> None:
-    """Resolve and cache media for every shot in latest_storyboard.json."""
+    """Resolve watermark-free high-res media for all shots and prune orphaned cache files."""
     if not LATEST_STORYBOARD_PATH.exists():
         raise FileNotFoundError(
             f"Storyboard not found at {LATEST_STORYBOARD_PATH}. Run 01_script_director.py first."
@@ -491,18 +463,19 @@ def run_media_resolver() -> None:
     )
 
     for shot in storyboard.shots:
-        resolved_path, media_type = _resolve_shot_media(shot)
-        shot.media_path = resolved_path.relative_to(BASE_DIR).as_posix()
+        rel_path, media_type = _resolve_shot_media(shot)
+        shot.media_path = rel_path
         shot.media_type = media_type  # type: ignore[assignment]
         print(
             f"[03_media_resolver] Shot {shot.shot_id:02d} ({shot.template}) -> "
-            f"{shot.media_type}: {shot.media_path}"
+            f"{shot.media_type}: {shot.media_path or 'WebGL-native'}"
         )
 
     LATEST_STORYBOARD_PATH.write_text(
         storyboard.model_dump_json(indent=2), encoding="utf-8"
     )
     print(f"[03_media_resolver] Updated {LATEST_STORYBOARD_PATH}.")
+    prune_orphaned_cache()
 
 
 if __name__ == "__main__":

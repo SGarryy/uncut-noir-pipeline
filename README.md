@@ -1,26 +1,25 @@
-# Uncut Society V2 — Autonomous Hybrid Documentary Pipeline
+# Uncut Society V3 — Broadcast 3D & Continuous Narration Documentary Engine
 
-A deterministic, locally cached Python + Remotion + FFmpeg documentary engine that turns any `--topic` prompt into a fast-cut 16:9 (`1920x1080`, `30fps`) hybrid documentary (`final_v2.mp4`) combining real primary-source clips/photos, full-frame 3D Blender-style dioramas, kinetic UI scenes, and broadcast-grade audio mastering—with zero manual media gathering.
+A deterministic, locally cached Python + Remotion (Three.js WebGL) + FFmpeg documentary pipeline that transforms any `--topic` prompt into a broadcast-grade 16:9 (`1920x1080`, `30fps`) documentary (`final_v3.mp4`) with continuous narration, watermark-free high-res visuals, real WebGL 3D scenes, and automatic cache pruning.
 
-## Architecture Highlights
+## V3 Architecture Highlights
 
-- **Zero-Agent Determinism**: LLMs act strictly as showrunner/director outputting a Pydantic-validated 12–18 beat JSON storyboard (`schema.py`).
-- **4-Tier Autonomous Media Waterfall (`03_media_resolver.py`)**:
-  1. `yt-dlp` real clip slice fetcher (`ytsearch5`, `duration < 900`, `*00:15-00:21`, 25s timeout) normalized to `1920x1080` `30fps` H.264 MP4.
-  2. Wikimedia Commons API real evidence photo fetcher (`User-Agent` compliant).
-  3. Pexels Video/Photo API fallback (automatically enabled when `PEXELS_API_KEY` is set).
-  4. NVIDIA NIM `FLUX` (`flux.1-schnell` / `flux.1-dev`) with Pollinations and Gemini image fallbacks + 6% center-crop to strip corner watermarks.
-- **5 Remotion V2 Templates (`remotion_studio/src/templates/`)**:
-  - `RealClipScene.tsx` (`<OffthreadVideo>` + contrast grade + push-in + `hud_badge`)
-  - `EvidenceFocusScene.tsx` (blurred dark forensic desk + tilted photo + glowing crimson reticle)
-  - `EncryptedChatScene.tsx` (3D-tilted smartphone bezel + spring-animated `chat_messages`)
-  - `LedgerTrailScene.tsx` (animated SVG glowing trajectory arc + counting-up `metric_value`)
-  - `Diorama3DScene.tsx` (full-bleed 3D scene + perspective camera push + handheld sinusoidal micro-drift)
-- **SHA-256 Caching**: Script JSON (`v2_<hash>.json`), per-shot audio (`<hash>.mp3`), and resolved media (`cache/media/<hash>.*`) are cached on disk so reruns skip redundant API/compute calls.
+- **Continuous Narration & WordBoundary Sync (`02_voice_and_subs.py`)**: Normalizes acronyms (`ANOM` -> `Anom`, `FBI` -> `F.B.I.`), synthesizes a single uninterrupted `cache/audio/voice_full.mp3` via `edge-tts` (`en-GB-RyanNeural`, `rate="-4%"`, `pitch="-2Hz"`), aligns every beat to exact `WordBoundary` timestamps with zero drift, and writes broadcast subtitles (`Arial`, `40px`, `<= 42` chars/line) to `cache/audio/master.ass`.
+- **Watermark-Free Media Waterfall (`03_media_resolver.py` + `cleanup_cache.py`)**:
+  - Zero `yt-dlp` scraping (no watermarks or pre-burned captions).
+  - Clean `>=1920px` landscape B-roll via Pexels Video API (`PEXELS_API_KEY`).
+  - Sharp `>=1200px` public-domain photos via Wikimedia Commons API.
+  - Full-bleed `1920x1080` stylized 3D scenes via NVIDIA NIM `FLUX` (with Pollinations / Gemini fallback + 6% center-crop).
+  - Automatic `cleanup_cache.py` pruning of orphaned `cache/media/` and `cache/audio/` files after resolution.
+- **Real WebGL 3D & Full-Bleed Motion Templates (`remotion_studio/src/templates/`)**:
+  - `Cyber3DPhoneScene.tsx`: `<ThreeCanvas>` WebGL dark metallic smartphone rotating in lit 3D fog with camera dolly and floating spring-animated encrypted chat cards.
+  - `Network3DGlobeScene.tsx`: `<ThreeCanvas>` WebGL 3D globe with crimson node beacons, 3D trajectory arcs, and Cold-Ledger telemetry counter.
+  - `RealBrollScene.tsx`: Full-bleed `1920x1080` muted `<OffthreadVideo>` with slow cinematic push-in and `hud_badge`.
+  - `HighResEvidenceScene.tsx` & `Diorama3DScene.tsx`: Full-bleed `1920x1080` multi-axis Ken Burns camera motion, edge vignette, and crimson forensic scanline/reticle.
 
 ## Prerequisites
 
-- **Python** 3.10+ (`yt-dlp`, `pydantic`, `google-genai`, `groq`, `edge-tts`, `requests`, `pillow`, `python-dotenv`)
+- **Python** 3.10+
 - **Node.js** 20+ & **npm**
 - **FFmpeg** & **FFprobe** available on `PATH`
 
@@ -40,38 +39,26 @@ A deterministic, locally cached Python + Remotion + FFmpeg documentary engine th
    PEXELS_API_KEY=optional_pexels_api_key
    ```
 
-3. **Generate static placeholder audio/grain assets (only needed once):**
+3. **Generate static audio/grain assets (only needed once):**
    ```bash
    python setup_assets.py
    ```
-   Generates `assets/drones/tension_bed.mp3`, `assets/sfx/{sub_drop,whoosh,pop,shutter,paper_rustle,glitch}.wav`, and `assets/overlays/film_grain.mp4` if missing.
 
-## Running the V2 Pipeline on Any Topic
+## Running the V3 Pipeline
 
 ```bash
-# 1. Generate & validate 12-18 beat V2 storyboard (cached as v2_<sha256>.json)
+# 1. Generate & validate 10-14 beat V3 storyboard (cached as v3_<sha256>.json)
 python 01_script_director.py --topic "How the FBI secretly ran the cartel's favorite encrypted phone app ANOM"
 
-# 2. Synthesize edge-tts voiceovers, probe exact durations, and write master.ass
+# 2. Synthesize continuous voice_full.mp3 + WordBoundary alignment + broadcast master.ass
 python 02_voice_and_subs.py
 
-# 3. Resolve real clips, Wikimedia evidence photos, and 3D diorama plates
+# 3. Resolve watermark-free >=1200px / 1080p media & prune orphaned cache
 python 03_media_resolver.py
 
 # 4. Stage assets into remotion_studio/public/assets/ and render visual_raw.mp4
 python 04_render_remotion.py
 
-# 5. Composite 12% film grain, vignette, burned .ass subs, ducked drone & SFX -> final_v2.mp4
+# 5. Master final_v3.mp4 (12% film grain, vignette, burned master.ass, ducked drone & SFX)
 python 05_ffmpeg_master.py
 ```
-
-### Key Outputs
-
-| Artifact | Path |
-| --- | --- |
-| Active storyboard | `cache/scripts/latest_storyboard.json` |
-| Cached V2 scripts | `cache/scripts/v2_<sha256>.json` |
-| Voiceovers & ASS subs | `cache/audio/shot_01.mp3` ... `shot_N.mp3`, `voice_full.mp3`, `master.ass` |
-| Resolved media assets | `cache/media/<sha256>.mp4` / `.png` |
-| Raw Remotion render | `cache/raw_video/visual_raw.mp4` |
-| Mastered V2 video | `final_v2.mp4` |

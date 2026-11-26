@@ -1,7 +1,9 @@
-"""Stage 2: Synthesize per-shot voiceover MP3s, measure durations, and build master.ass."""
+"""Stage 2 (V3): Single-pass continuous voiceover synthesis + WordBoundary alignment & broadcast ASS subs."""
 
 import asyncio
 import hashlib
+import json
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -11,23 +13,30 @@ import edge_tts
 from config import AUDIO_CACHE_DIR, LATEST_STORYBOARD_PATH, MASTER_ASS_PATH
 from schema import Storyboard
 
-VOICE_PROFILES: dict[str, dict[str, str]] = {
-    "narrator": {
-        "voice": "en-GB-RyanNeural",
-        "rate": "-5%",
-        "pitch": "-3Hz",
-    },
-    "character_a": {
-        "voice": "en-US-ChristopherNeural",
-        "rate": "+2%",
-        "pitch": "+0Hz",
-    },
-}
+VOICE_NAME = "en-GB-RyanNeural"
+VOICE_RATE = "-4%"
+VOICE_PITCH = "-2Hz"
+VOICE_FULL_PATH = AUDIO_CACHE_DIR / "voice_full.mp3"
+
+ACRONYM_MAP: list[tuple[re.Pattern[str], str]] = [
+    (re.compile(r"\bANOM\b"), "Anom"),
+    (re.compile(r"\bFBI\b"), "F.B.I."),
+    (re.compile(r"\bDEA\b"), "D.E.A."),
+    (re.compile(r"\bAFP\b"), "A.F.P."),
+]
 
 
-def _audio_cache_hash(speaker: str, narration: str) -> str:
-    payload = f"{speaker}\0{narration}".encode("utf-8")
-    return hashlib.sha256(payload).hexdigest()
+def _normalize_for_tts(text: str) -> str:
+    cleaned = text.strip()
+    for pattern, replacement in ACRONYM_MAP:
+        cleaned = pattern.sub(replacement, cleaned)
+    if cleaned and cleaned[-1] not in ".!?":
+        cleaned += "."
+    return cleaned
+
+
+def _alnum_len(text: str) -> int:
+    return len(re.sub(r"[^a-z0-9]", "", text.lower()))
 
 
 def _probe_duration(audio_path: Path) -> float:
@@ -43,10 +52,8 @@ def _probe_duration(audio_path: Path) -> float:
     ]
     result = subprocess.run(cmd, capture_output=True, text=True)
     if result.returncode != 0 or not result.stdout.strip():
-        raise RuntimeError(
-            f"ffprobe failed on {audio_path}: {result.stderr.strip()}"
-        )
-    return round(float(result.stdout.strip()), 3)
+        raise RuntimeError(f"ffprobe failed on {audio_path}: {result.stderr.strip()}")
+    return float(result.stdout.strip())
 
 
 def _format_ass_time(seconds: float) -> str:
@@ -71,26 +78,111 @@ def _escape_ass_text(text: str) -> str:
     )
 
 
-async def _synthesize_tts(text: str, speaker: str, output_path: Path) -> None:
-    profile = VOICE_PROFILES[speaker]
+def _wrap_max_42(text: str, max_chars: int = 42) -> list[str]:
+    """Split text into clean broadcast chunks where every line is <= 42 chars."""
+    words = text.strip().split()
+    lines: list[str] = []
+    current = ""
+    for word in words:
+        candidate = f"{current} {word}".strip()
+        if len(candidate) <= max_chars:
+            current = candidate
+        else:
+            if current:
+                lines.append(current)
+            current = word
+    if current:
+        lines.append(current)
+    return lines
+
+
+async def _synthesize_continuous(full_text: str, mp3_out: Path) -> list[dict]:
     communicate = edge_tts.Communicate(
-        text=text,
-        voice=profile["voice"],
-        rate=profile["rate"],
-        pitch=profile["pitch"],
+        text=full_text,
+        voice=VOICE_NAME,
+        rate=VOICE_RATE,
+        pitch=VOICE_PITCH,
+        boundary="WordBoundary",
     )
-    await communicate.save(str(output_path))
+    boundaries: list[dict] = []
+    with mp3_out.open("wb") as audio_file:
+        async for chunk in communicate.stream():
+            ctype = chunk.get("type")
+            if ctype == "audio":
+                audio_file.write(chunk["data"])
+            elif ctype == "WordBoundary":
+                boundaries.append(
+                    {
+                        "start_sec": chunk["offset"] / 10_000_000.0,
+                        "end_sec": (chunk["offset"] + chunk["duration"]) / 10_000_000.0,
+                        "text": chunk["text"],
+                    }
+                )
+    return boundaries
 
 
-def _write_master_ass(storyboard: Storyboard) -> None:
+def _align_shots_to_boundaries(
+    normalized_sentences: list[str],
+    boundaries: list[dict],
+    total_duration: float,
+) -> list[tuple[float, float, list[dict]]]:
+    """Map WordBoundary events sequentially to each shot sentence with zero drift."""
+    shot_word_groups: list[list[dict]] = []
+    ev_idx = 0
+    total_events = len(boundaries)
+
+    for sent_idx, sentence in enumerate(normalized_sentences):
+        target_chars = _alnum_len(sentence)
+        accum_chars = 0
+        group: list[dict] = []
+
+        if sent_idx == len(normalized_sentences) - 1:
+            group = boundaries[ev_idx:]
+            ev_idx = total_events
+        else:
+            while ev_idx < total_events and accum_chars < target_chars:
+                ev = boundaries[ev_idx]
+                group.append(ev)
+                accum_chars += _alnum_len(ev["text"])
+                ev_idx += 1
+
+        shot_word_groups.append(group)
+
+    # Place cut boundaries at midpoint of breath pauses between sentences
+    spans: list[tuple[float, float, list[dict]]] = []
+    start_cursor = 0.0
+    for idx, group in enumerate(shot_word_groups):
+        if idx == len(shot_word_groups) - 1:
+            end_cursor = total_duration
+        else:
+            next_group = shot_word_groups[idx + 1]
+            if group and next_group:
+                end_cursor = (group[-1]["end_sec"] + next_group[0]["start_sec"]) / 2.0
+            elif group:
+                end_cursor = group[-1]["end_sec"]
+            else:
+                end_cursor = start_cursor + (total_duration - start_cursor) / max(
+                    1, len(shot_word_groups) - idx
+                )
+        end_cursor = max(start_cursor + 0.1, min(total_duration, end_cursor))
+        spans.append((start_cursor, end_cursor, group))
+        start_cursor = end_cursor
+
+    return spans
+
+
+def _write_broadcast_ass(
+    storyboard: Storyboard,
+    spans: list[tuple[float, float, list[dict]]],
+) -> None:
     header = "\n".join(
         [
             "[Script Info]",
-            "Title: Uncut Noir Documentary Subtitles",
+            "Title: Uncut Society V3 Broadcast Subtitles",
             "ScriptType: v4.00+",
             "PlayResX: 1920",
             "PlayResY: 1080",
-            "WrapStyle: 0",
+            "WrapStyle: 2",
             "ScaledBorderAndShadow: yes",
             "",
             "[V4+ Styles]",
@@ -101,8 +193,8 @@ def _write_master_ass(storyboard: Storyboard) -> None:
                 "Alignment, MarginL, MarginR, MarginV, Encoding"
             ),
             (
-                "Style: Default,Arial,54,&H00FCFAF8,&H000000FF,&H00140E0B,"
-                "&H80140E0B,-1,0,0,0,100,100,0,0,1,3,2,2,80,80,75,1"
+                "Style: Default,Arial,40,&H00F9F5F1,&H000000FF,&H00160D09,"
+                "&H70160D09,0,0,0,0,100,100,0,0,1,1.8,1.5,2,90,90,52,1"
             ),
             "",
             "[Events]",
@@ -111,19 +203,36 @@ def _write_master_ass(storyboard: Storyboard) -> None:
     )
 
     events: list[str] = []
-    cursor = 0.0
-    for shot in storyboard.shots:
-        start_str = _format_ass_time(cursor)
-        cursor += shot.actual_duration_sec
-        end_str = _format_ass_time(cursor)
-        line_text = _escape_ass_text(shot.narration)
-        events.append(f"Dialogue: 0,{start_str},{end_str},Default,,0,0,0,,{line_text}")
+    for shot, (shot_start, shot_end, word_events) in zip(storyboard.shots, spans):
+        lines = _wrap_max_42(shot.narration, max_chars=42)
+        if not lines:
+            continue
+
+        # Distribute line timings proportionally across shot's spoken words
+        total_line_chars = sum(max(1, _alnum_len(ln)) for ln in lines)
+        spoken_start = word_events[0]["start_sec"] if word_events else shot_start
+        spoken_end = word_events[-1]["end_sec"] if word_events else shot_end
+        spoken_span = max(0.3, spoken_end - spoken_start)
+
+        cursor = spoken_start
+        for ln_idx, line in enumerate(lines):
+            weight = max(1, _alnum_len(line)) / total_line_chars
+            if ln_idx == len(lines) - 1:
+                line_end = max(cursor + 0.2, shot_end)
+            else:
+                line_end = min(shot_end, cursor + spoken_span * weight)
+            start_str = _format_ass_time(cursor)
+            end_str = _format_ass_time(line_end)
+            events.append(
+                f"Dialogue: 0,{start_str},{end_str},Default,,0,0,0,,{_escape_ass_text(line)}"
+            )
+            cursor = line_end
 
     MASTER_ASS_PATH.write_text(header + "\n" + "\n".join(events) + "\n", encoding="utf-8")
 
 
-async def generate_voices_and_subs() -> None:
-    """Generate cached shot MP3s, update durations in latest_storyboard.json, and write master.ass."""
+async def generate_continuous_voice_and_subs() -> None:
+    """Synthesize a single continuous voice_full.mp3, align shots via WordBoundary, and write master.ass."""
     if not LATEST_STORYBOARD_PATH.exists():
         raise FileNotFoundError(
             f"Storyboard not found at {LATEST_STORYBOARD_PATH}. Run 01_script_director.py first."
@@ -134,38 +243,61 @@ async def generate_voices_and_subs() -> None:
         LATEST_STORYBOARD_PATH.read_text(encoding="utf-8")
     )
 
-    for shot in storyboard.shots:
-        digest = _audio_cache_hash(shot.speaker, shot.narration)
-        cached_mp3 = AUDIO_CACHE_DIR / f"{digest}.mp3"
-        shot_mp3 = AUDIO_CACHE_DIR / f"shot_{shot.shot_id:02d}.mp3"
+    normalized_sentences = [_normalize_for_tts(shot.narration) for shot in storyboard.shots]
+    full_paragraph = " ".join(normalized_sentences)
 
-        if cached_mp3.exists() and cached_mp3.stat().st_size > 0:
-            print(f"[02_voice_and_subs] Cache hit for shot {shot.shot_id:02d}: {cached_mp3.name}")
+    cache_hash = hashlib.sha256(
+        f"{VOICE_NAME}|{VOICE_RATE}|{VOICE_PITCH}|{full_paragraph}".encode("utf-8")
+    ).hexdigest()
+    cached_mp3 = AUDIO_CACHE_DIR / f"v3_{cache_hash}.mp3"
+    cached_meta = AUDIO_CACHE_DIR / f"v3_{cache_hash}.json"
+
+    if (
+        cached_mp3.exists()
+        and cached_mp3.stat().st_size > 0
+        and cached_meta.exists()
+        and cached_meta.stat().st_size > 0
+    ):
+        print(f"[02_voice_and_subs] Continuous voice cache hit: {cached_mp3.name}")
+        boundaries = json.loads(cached_meta.read_text(encoding="utf-8"))
+    else:
+        print(
+            f"[02_voice_and_subs] Synthesizing continuous narration ({len(storyboard.shots)} beats) "
+            f"via {VOICE_NAME}..."
+        )
+        boundaries = await _synthesize_continuous(full_paragraph, cached_mp3)
+        cached_meta.write_text(json.dumps(boundaries, indent=2), encoding="utf-8")
+
+    shutil.copy2(cached_mp3, VOICE_FULL_PATH)
+    total_duration = round(_probe_duration(VOICE_FULL_PATH), 3)
+
+    spans = _align_shots_to_boundaries(normalized_sentences, boundaries, total_duration)
+
+    running_sum = 0.0
+    for idx, (shot, (start_s, end_s, _)) in enumerate(zip(storyboard.shots, spans)):
+        if idx == len(storyboard.shots) - 1:
+            dur = round(max(0.2, total_duration - running_sum), 3)
         else:
-            print(
-                f"[02_voice_and_subs] Synthesizing shot {shot.shot_id:02d} "
-                f"({shot.speaker} -> {VOICE_PROFILES[shot.speaker]['voice']})..."
-            )
-            await _synthesize_tts(shot.narration, shot.speaker, cached_mp3)
-
-        shutil.copy2(cached_mp3, shot_mp3)
-        duration = _probe_duration(shot_mp3)
-        shot.actual_duration_sec = duration
-        print(f"[02_voice_and_subs] shot_{shot.shot_id:02d}.mp3 duration: {duration:.3f}s")
+            dur = round(end_s - start_s, 3)
+            running_sum += dur
+        shot.actual_duration_sec = dur
+        print(
+            f"[02_voice_and_subs] Shot {shot.shot_id:02d} ({shot.template}): "
+            f"{start_s:.3f}s -> {end_s:.3f}s ({dur:.3f}s)"
+        )
 
     LATEST_STORYBOARD_PATH.write_text(
         storyboard.model_dump_json(indent=2), encoding="utf-8"
     )
-    _write_master_ass(storyboard)
-    total_sec = sum(s.actual_duration_sec for s in storyboard.shots)
+    _write_broadcast_ass(storyboard, spans)
     print(
-        f"[02_voice_and_subs] Updated {LATEST_STORYBOARD_PATH} and wrote {MASTER_ASS_PATH} "
-        f"(total duration: {total_sec:.3f}s)."
+        f"[02_voice_and_subs] Saved {VOICE_FULL_PATH} ({total_duration:.3f}s), "
+        f"updated {LATEST_STORYBOARD_PATH}, and wrote {MASTER_ASS_PATH}."
     )
 
 
 def main() -> None:
-    asyncio.run(generate_voices_and_subs())
+    asyncio.run(generate_continuous_voice_and_subs())
 
 
 if __name__ == "__main__":
