@@ -1,4 +1,4 @@
-"""Stage 5 (V5): Master final_v5_test.mp4 with broadcast EQ/compression on AndrewMultilingual voiceover."""
+"""Stage 5 (V6): Master final_v6_3d.mp4 with broadcast EQ/compression on AndrewMultilingual voiceover."""
 
 import subprocess
 from pathlib import Path
@@ -20,7 +20,7 @@ from schema import Storyboard
 
 VOICE_FULL_PATH = AUDIO_CACHE_DIR / "voice_full.mp3"
 VISUAL_RAW_PATH = RAW_VIDEO_CACHE_DIR / "visual_raw.mp4"
-FINAL_OUTPUT_PATH = BASE_DIR / "final_v5_test.mp4"
+FINAL_OUTPUT_PATH = BASE_DIR / "final_v6_3d.mp4"
 
 
 def _probe_duration(media_path: Path) -> float:
@@ -117,8 +117,8 @@ def master_video() -> Path:
     video_chain = (
         f"[0:v]setpts=PTS-STARTPTS,fps={FPS},format=yuv420p,setsar=1[vbase];"
         f"[1:v]scale={WIDTH}:{HEIGHT},fps={FPS},format=yuv420p,setsar=1,setpts=PTS-STARTPTS[vgrain];"
-        f"[vbase][vgrain]blend=all_mode=overlay:all_opacity=0.06:shortest=1,"
-        f"vignette=PI/5,ass='{ass_rel}'[vout]"
+        f"[vbase][vgrain]blend=all_mode=overlay:all_opacity=0.025:shortest=1,"
+        f"vignette=PI/10,ass='{ass_rel}'[vout]"
     )
 
     vocal_chain = (

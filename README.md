@@ -1,18 +1,22 @@
-# Uncut Society V5 — High-CPM Financial Fraud 3D Documentary Prototype
+# Uncut Society V6 — Articulated 3D Characters & Multi-Set Documentary Engine
 
-A deterministic Python + Remotion + Three.js (`@remotion/three`) + FFmpeg 3D documentary engine modeled on `mromidev/claude-animated-shorts`, with studio-mastered `en-US-AndrewMultilingualNeural` narration and zero external image scraping.
+A deterministic Python + Remotion + Three.js (`@remotion/three`) + FFmpeg 3D documentary engine modeled on `thuann-vn/claude-3d-animated-shorts`, featuring true articulated 3D cartoon characters and 5 distinct, richly lit 3D sets paired with studio-mastered `en-US-AndrewMultilingualNeural` narration.
 
-## V5 Architecture
+## V6 Architecture
 
-- **Spoken Documentary Script Director (`01_script_director.py`)**: Writes 10–12 fast 3.0–3.5s camera beats (~85–100 words total) with natural contractions and strategic pauses (`v5_<sha256>.json`).
+- **Spoken Documentary Script Director (`01_script_director.py`)**: Writes 10–12 fast documentary beats (`v6_<sha256>.json`) rotating across all 5 distinct 3D environments without consecutive set repeats.
+- **Articulated 3D Character Rig (`remotion_studio/src/scenes3d/Character3D.tsx`)**:
+  - Full Three.js 3D hierarchy: rounded head + sculpted 3D hair + `#2a1612` ink hulls + spherical `CanvasTexture` expression decals (`neutral`, `focused`, `shocked`, `panicked`, `serious`), pear torso with suit/tie/judge robes, and articulated shoulder/elbow/mitten arms & legs driven deterministically by `frame` across 5 poses (`typing`, `gesturing`, `pointing`, `panicked_hands_on_head`, `defending`).
+- **5 Distinct, Well-Lit 3D Sets (`remotion_studio/src/scenes3d/`)**:
+  1. `DaylightTradingFloor3D.tsx`: Bright sunlit oak trading floor, panoramic Paris skyline, desks, dual monitors, and colleague traders.
+  2. `SecretBackroomTerminal3D.tsx`: Slate-blue risk-control nook with glowing `ADMIN OVERRIDE // BYPASS GRANTED` screens, warm desk lamp, binders, and server rack.
+  3. `GlobalMarketTicker3D.tsx`: Broadcast exchange stage with curved LED crash wall (`-$7.2B`) and animated 3D plunging bar columns.
+  4. `ExecutiveBoardroom3D.tsx`: High-floor mahogany-and-glass conference room with skyline windows, `EXPOSURE: $73B` screen, and shocked executives.
+  5. `FederalCourtroom3D.tsx`: Honey-oak paneled courtroom with raised judge's bench, gavel, brass court seal, defense table, and robed judge.
 - **Studio-Grade Continuous Narration (`02_voice_and_subs.py` + `05_ffmpeg_master.py`)**:
-  - Normalizes currency/decimals/acronyms (`$7.2 billion` -> `seven point two billion dollars`) and synthesizes a single `cache/audio/voice_full.mp3` via `en-US-AndrewMultilingualNeural` (`rate="-3%"`, `pitch="-2Hz"`).
-  - Maps `WordBoundary` events to exact camera beats (`sum(actual_duration_sec) == total_audio_duration`) and generates broadcast `.ass` subtitles (`Arial`, `38px`, `MarginV=48`).
-  - `05_ffmpeg_master.py` applies broadcast vocal EQ & compression (`highpass=f=80,equalizer=f=220:t=q:w=1.2:g=2.5,equalizer=f=3500:t=q:w=1.5:g=2.0,acompressor=threshold=-18dB:ratio=2.5:attack=15:release=120`) before mixing with the sidechain-ducked bed and timed SFX into `final_v5_test.mp4`.
-- **Real 3D Trading Floor & Server Room (`TradingFloor3DWorld.tsx`)**:
-  - Full Three.js widescreen world (`1920x1080`, `30fps`): reflective slate floor, window wall with glowing night skyline, multi-desk terminal clusters, animated market/override/margin-call monitors, blinking server racks, giant red `-$7.20 BILLION` wall board, 3-point + alarm lighting, `<fogExp2>`, and an expressive 2.5D stylized trader character (`traderSprite.ts`) reacting across beats with 5 dynamic camera angles.
+  - Synthesizes continuous `voice_full.mp3` via `en-US-AndrewMultilingualNeural`, aligns `WordBoundary` timestamps cleanly to beat frames (`computeBeatDurationsInFrames`), burns broadcast `.ass` subtitles, applies studio vocal EQ/compression + sidechain ducking + timed SFX, and masters `final_v6_3d.mp4`.
 
-## Running V5
+## Running V6
 
 ```bash
 python setup_assets.py

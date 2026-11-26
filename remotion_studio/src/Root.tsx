@@ -1,20 +1,21 @@
 import React from "react";
 import { Composition } from "remotion";
 import defaultStoryboardJson from "../../cache/scripts/latest_storyboard.json";
-import { MainComposition } from "./MainComposition";
+import { computeBeatDurationsInFrames, MainComposition } from "./MainComposition";
 import type { Storyboard } from "./types";
 
 const defaultStoryboard = defaultStoryboardJson as unknown as Storyboard;
 
-export const RemotionRoot: React.FC = () => {
-  const shots = defaultStoryboard.shots ?? [];
-  const totalFrames = Math.max(
+function sumFrames(sb: Storyboard, fps = 30): number {
+  const durations = computeBeatDurationsInFrames(sb?.shots ?? [], fps);
+  return Math.max(
     1,
-    shots.reduce(
-      (acc, shot) => acc + Math.ceil((shot.actual_duration_sec || 3.2) * 30),
-      0
-    )
+    durations.reduce((acc, d) => acc + d, 0)
   );
+}
+
+export const RemotionRoot: React.FC = () => {
+  const totalFrames = sumFrames(defaultStoryboard, 30);
 
   return (
     <Composition
@@ -27,16 +28,8 @@ export const RemotionRoot: React.FC = () => {
       defaultProps={defaultStoryboard as unknown as Record<string, unknown>}
       calculateMetadata={({ props }) => {
         const sb = props as unknown as Storyboard;
-        const shotList = sb?.shots ?? [];
-        const durationInFrames = Math.max(
-          1,
-          shotList.reduce(
-            (acc, s) => acc + Math.ceil((s.actual_duration_sec || 3.2) * 30),
-            0
-          )
-        );
         return {
-          durationInFrames,
+          durationInFrames: sumFrames(sb, 30),
           fps: 30,
           width: 1920,
           height: 1080,

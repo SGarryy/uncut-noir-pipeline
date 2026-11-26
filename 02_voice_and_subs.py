@@ -325,7 +325,7 @@ async def generate_continuous_voice_and_subs() -> None:
             running_sum += dur
         shot.actual_duration_sec = dur
         print(
-            f"[02_voice_and_subs] Beat {shot.shot_id:02d} ({shot.camera_angle}): "
+            f"[02_voice_and_subs] Beat {shot.shot_id:02d} ({shot.scene_set} | {shot.camera_preset}): "
             f"{start_s:.3f}s -> {end_s:.3f}s ({dur:.3f}s)"
         )
 

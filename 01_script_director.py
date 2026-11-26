@@ -1,4 +1,4 @@
-"""Stage 1 (V5): Generate a tight 35-40s spoken documentary script (10-12 3D camera beats)."""
+"""Stage 1 (V6): Generate a tight 38-42s spoken documentary script across 5 distinct 3D sets."""
 
 import argparse
 import hashlib
@@ -12,15 +12,21 @@ from groq import Groq
 from config import GEMINI_API_KEY, GROQ_API_KEY, LATEST_STORYBOARD_PATH, SCRIPTS_CACHE_DIR
 from schema import Storyboard
 
-SYSTEM_PROMPT = """You are writing a high-CPM financial crime documentary short ("How One Rogue Trader Lost $7.2 Billion With a Fake Password") rendered inside a real 3D trading floor and server room.
+SYSTEM_PROMPT = """You are writing a high-CPM financial crime documentary short ("How One Rogue Trader Lost $7.2 Billion With a Fake Password") rendered inside 5 distinct, richly lit 3D documentary environments with articulated 3D cartoon characters.
 
-Output ONLY valid JSON matching the V5 Storyboard schema with these strict rules:
-1. Beat count: Generate 10 to 12 camera beats (total script ~85-100 words, ~35-40 seconds spoken).
+Output ONLY valid JSON matching the V6 Storyboard schema with these strict rules:
+1. Beat count: Generate 10 to 12 camera beats (total script ~85-100 words, ~38-42 seconds spoken).
 2. Spoken Delivery Style: Write strictly for spoken documentary voiceover—short punchy hooks, natural contractions ("wasn't", "didn't", "he'd", "couldn't"), varied sentence lengths, and strategic pauses (commas, em-dashes). NO stiff academic phrasing. Always set `speaker` to "narrator".
-3. Camera Choreography (`camera_angle`): Choose from "wide_establishing", "ots_terminal", "closeup_reaction", "low_angle_racks", "whip_loss_counter". Consecutive beats MUST NOT use the same camera_angle.
-4. Character Acting (`character_action`): Match the narration beat ("idle_typing", "frantic_keystrokes", "shocked_lean_back", "panicked_head_grab").
-5. Terminal/Wall Display (`screen_state`): Match the beat ("normal_ticker", "fake_password", "margin_call", "loss_counter").
-6. `hud_metric`: Short 1-3 word callout only on key beats (e.g. "-$7,200,000,000", "FAKE OVERRIDE"), else "".
+3. 3D Environments (`scene_set`): Choose from:
+   - "DaylightTradingFloor3D" (bright sunlit Parisian bank trading floor with windows and desks)
+   - "SecretBackroomTerminal3D" (focused late-evening risk-desk corner with dual override monitors & binders)
+   - "GlobalMarketTicker3D" (financial command stage with giant 3D curved crash wall & global market bars)
+   - "ExecutiveBoardroom3D" (bright mahogany-and-glass executive suite with shocked directors & skyline)
+   - "FederalCourtroom3D" (warm wood-paneled courtroom with raised judge's bench, gavel, and defense table)
+   Consecutive beats MUST NOT use the same `scene_set`, and ALL 5 distinct sets MUST appear at least once across the 10-12 beats following the story arc cleanly!
+4. Character Acting (`character_pose`): Match the beat ("typing", "gesturing", "pointing", "panicked_hands_on_head", "defending").
+5. Camera Framing (`camera_preset`): Choose from "establish_wide", "hero_low_angle", "ots_focus", "reaction_closeup", "dramatic_push".
+6. `hud_metric`: Short 1-3 word callout only on key beats (e.g. "-$7.2 BILLION", "FAKE OVERRIDE"), else "".
 7. `sfx_cue`: Choose from "sub_drop", "whoosh", "pop", "shutter", "keystroke".
 8. Set `actual_duration_sec` to 0.0 on all beats.
 """
@@ -46,10 +52,11 @@ def _topic_hash(topic: str) -> str:
 
 def _build_user_prompt(topic: str) -> str:
     return (
-        f"Write a punchy 11-beat, ~38-second (~90 words total) spoken documentary script for:\n"
+        f"Write a punchy 11-beat, ~40-second (~90 words total) spoken documentary script for:\n"
         f"{topic.strip()}\n\n"
-        "Start with a killer hook sentence, build tension through the fake password override and "
-        "secret trades, hit the $7.2 billion margin collapse, and land an ironic closing line."
+        "Follow a gripping visual progression across all 5 sets: open on the sunlit trading floor, "
+        "cut to his secret backroom terminal override, escalate to the global market ticker crash, "
+        "cut to the panicked executive boardroom, and land the ironic closing beat in the courtroom."
     )
 
 
@@ -101,7 +108,8 @@ def _generate_with_groq(prompt: str) -> Storyboard:
                 "role": "system",
                 "content": (
                     f"{SYSTEM_PROMPT}\n\n"
-                    f"CRITICAL: The 'shots' array MUST contain 10 to 12 beats (~85-100 words total). "
+                    f"CRITICAL: The 'shots' array MUST contain 10 to 12 beats (~85-100 words total), "
+                    f"never repeat consecutive scene_set values, and include all 5 scene_set values. "
                     f"Strictly conform to this JSON Schema:\n{schema_json}"
                 ),
             },
@@ -133,7 +141,7 @@ def _generate_with_groq(prompt: str) -> Storyboard:
                             "role": "user",
                             "content": (
                                 f"Validation error:\n{exc}\n\n"
-                                "Fix immediately: return 11 beats (shot_id 1..11) with alternating camera_angle."
+                                "Fix immediately: return 10-12 beats (shot_id 1..N) using all 5 scene_set values with no consecutive duplicate scene_set."
                             ),
                         }
                     )
@@ -142,13 +150,13 @@ def _generate_with_groq(prompt: str) -> Storyboard:
 
 
 def run_director(topic: str) -> Path:
-    """Generate or load cached V5 storyboard for the given topic."""
+    """Generate or load cached V6 storyboard for the given topic."""
     SCRIPTS_CACHE_DIR.mkdir(parents=True, exist_ok=True)
     topic_digest = _topic_hash(topic)
-    cached_path = SCRIPTS_CACHE_DIR / f"v5_{topic_digest}.json"
+    cached_path = SCRIPTS_CACHE_DIR / f"v6_{topic_digest}.json"
 
     if cached_path.exists() and cached_path.stat().st_size > 0:
-        print(f"[01_script_director] V5 cache hit: {cached_path}")
+        print(f"[01_script_director] V6 cache hit: {cached_path}")
         storyboard = Storyboard.model_validate_json(cached_path.read_text(encoding="utf-8"))
         LATEST_STORYBOARD_PATH.write_text(
             storyboard.model_dump_json(indent=2), encoding="utf-8"
@@ -167,7 +175,7 @@ def run_director(topic: str) -> Path:
     LATEST_STORYBOARD_PATH.write_text(serialized, encoding="utf-8")
     word_count = sum(len(s.narration.split()) for s in storyboard.shots)
     print(
-        f"[01_script_director] Saved V5 storyboard ({len(storyboard.shots)} beats, {word_count} words) "
+        f"[01_script_director] Saved V6 storyboard ({len(storyboard.shots)} beats, {word_count} words) "
         f"to {cached_path} and {LATEST_STORYBOARD_PATH}"
     )
     return cached_path
@@ -175,7 +183,7 @@ def run_director(topic: str) -> Path:
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Generate a validated V5 10-12 beat documentary storyboard JSON."
+        description="Generate a validated V6 10-12 beat 3D documentary storyboard JSON."
     )
     parser.add_argument("--topic", required=True, help="Documentary topic prompt.")
     args = parser.parse_args()
